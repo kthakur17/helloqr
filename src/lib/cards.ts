@@ -285,7 +285,7 @@ function layoutText(
     let headlineLines: string[] = [];
     let headlineSize = sizes.headline * scale;
     if (card.headline) {
-      const fitted = fitOrClip(ctx, card.headline, sans(), 400, headlineSize, headlineSize * 0.7, width);
+      const fitted = fitOrClip(ctx, card.headline, sans(), 400, headlineSize, headlineSize * 0.62, width);
       headlineLines = [fitted.text];
       headlineSize = fitted.size;
     }
@@ -390,14 +390,52 @@ export const PRINT_DPI = 300;
 /** Business card print file: 90 × 60 mm, with everything that matters inside the central 80 × 50 mm. */
 export const POCKET_PRINT = { widthMm: 90, heightMm: 60, safeMm: 5 };
 
-/** Draws a business-card design (laid out at POCKET size) into the 90 × 60 mm, 300 dpi print file. */
-export function renderPocketPrint(canvas: HTMLCanvasElement, draw: (c: HTMLCanvasElement) => void) {
-  const inner = document.createElement("canvas");
+/** Downloads are drawn at twice the preview's resolution: 600 dpi print files. */
+export const DOWNLOAD_SCALE = 2;
+
+const widthProp = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "width");
+const heightProp = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "height");
+
+/**
+ * A canvas the card layouts can draw on unchanged at `scale` times the resolution: the sizes they set
+ * are multiplied, their context is pre-scaled, and shadows (which a canvas transform doesn't scale)
+ * are scaled too. The layouts keep thinking in their own design pixels.
+ */
+export function scaledCanvas(scale: number): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  if (scale === 1 || !widthProp?.set || !heightProp?.set) {
+    return c;
+  }
+  let w = 300;
+  let h = 150;
+  Object.defineProperty(c, "width", { get: () => w, set: (v: number) => { w = v; widthProp.set!.call(c, Math.round(v * scale)); } });
+  Object.defineProperty(c, "height", { get: () => h, set: (v: number) => { h = v; heightProp.set!.call(c, Math.round(v * scale)); } });
+  const getContext = c.getContext.bind(c) as (id: "2d") => CanvasRenderingContext2D | null;
+  (c as { getContext: unknown }).getContext = (id: "2d") => {
+    const ctx = getContext(id)!;
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const proto = CanvasRenderingContext2D.prototype;
+    for (const key of ["shadowBlur", "shadowOffsetX", "shadowOffsetY"] as const) {
+      const d = Object.getOwnPropertyDescriptor(proto, key)!;
+      Object.defineProperty(ctx, key, { configurable: true, get: () => d.get!.call(ctx) / scale, set: (v: number) => d.set!.call(ctx, v * scale) });
+    }
+    return ctx;
+  };
+  return c;
+}
+
+/**
+ * Draws a business-card design (laid out at POCKET size) into the 90 × 60 mm print file: 300 dpi for
+ * the preview, `scale` times that for a download.
+ */
+export function renderPocketPrint(canvas: HTMLCanvasElement, draw: (c: HTMLCanvasElement) => void, scale = 1) {
+  const inner = scaledCanvas(scale);
   draw(inner);
-  canvas.width = mmToPx(POCKET_PRINT.widthMm);
-  canvas.height = mmToPx(POCKET_PRINT.heightMm);
+  canvas.width = mmToPx(POCKET_PRINT.widthMm) * scale;
+  canvas.height = mmToPx(POCKET_PRINT.heightMm) * scale;
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingQuality = "high";
+  // The design's own bitmap, not its logical size, is what gets drawn.
   ctx.drawImage(inner, 0, 0, canvas.width, canvas.height);
 }
 /** A6 portrait at 300 dpi: desk card, lanyard or event poster. */
@@ -437,7 +475,7 @@ export function renderPocketCard(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = W - side - marginR;
   const qy = Math.round((H - side) / 2) - 28;
   qrBlock(ctx, card, card.style, qx, qy, side);
-  scanSignoff(ctx, qx + side / 2, qy + side + 52, 15, p.muted);
+  scanSignoff(ctx, qx + side / 2, qy + side + 52, 18, p.muted);
 
   const left = panel ? panelW + 48 : POCKET_SAFE + 12;
   const colW = qx - (panel ? 44 : 56) - left;
@@ -601,7 +639,7 @@ function contactTile(ctx: CanvasRenderingContext2D, card: PersonCard, x: number,
   if (lines.length) {
     ctx.fillStyle = p.ink;
     for (const line of lines.slice(0, 2)) {
-      const fitted = fitOrClip(ctx, line, sans(), 500, sizes.line, sizes.line * 0.75, maxW);
+      const fitted = fitOrClip(ctx, line, sans(), 500, sizes.line, sizes.line * 0.6, maxW);
       ctx.fillText(fitted.text, x + pad, ty);
       ty += sizes.line * 1.45;
     }
@@ -641,7 +679,7 @@ export function renderPocketBento(canvas: HTMLCanvasElement, card: PersonCard) {
   const R = 26;
   const qrW = 340;
   const qrX = W - M - qrW;
-  qrTile(ctx, card, qrX, M, qrW, H - M * 2, R, 288, 15);
+  qrTile(ctx, card, qrX, M, qrW, H - M * 2, R, 288, 18);
 
   const leftW = qrX - G - M;
   const bottomH = 150;
@@ -657,14 +695,14 @@ export function renderPocketBento(canvas: HTMLCanvasElement, card: PersonCard) {
     top += size + 22;
   }
   const space = M + idH - pad - top;
-  const block = layoutText(ctx, card, textW, space, { name: 44, nameMin: 26, headline: 24, roles: 23 });
+  const block = layoutText(ctx, card, textW, space, { name: 52, nameMin: 28, headline: 28, roles: 27 });
   const textTop = card.photoPosition === "none" ? M + (idH - block.height) / 2 : top;
   drawText(ctx, block, M + pad, textTop, p, "left");
 
   const bottomY = M + idH + G;
   const accentW = 214;
   accentTile(ctx, card, M, bottomY, accentW, bottomH, R, 40);
-  contactTile(ctx, card, M + accentW + G, bottomY, leftW - accentW - G, bottomH, R, { line: 24, url: 21 });
+  contactTile(ctx, card, M + accentW + G, bottomY, leftW - accentW - G, bottomH, R, { line: 27, url: 23 });
 }
 
 /** A6 desk card as a bento grid. */
@@ -736,7 +774,7 @@ function footerLines(ctx: CanvasRenderingContext2D, card: PersonCard, x: number,
     ctx.textAlign = align;
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = t.text;
-    ctx.fillText(fitOrClip(ctx, card.contact, sans(), 500, size * 1.05, size * 0.8, maxW).text, x, baseline);
+    ctx.fillText(fitOrClip(ctx, card.contact, sans(), 500, size * 1.05, size * 0.66, maxW).text, x, baseline);
     baseline -= size * 1.55;
   }
   return baseline + size * 0.2;
@@ -817,13 +855,13 @@ export function renderPocketSplit(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = panelX + (W - panelX - side - pad * 2) / 2;
   const qy = (H - side - pad * 2) / 2 - 26;
   whiteQrCard(ctx, card, qx, qy, side, pad, false);
-  scanSignoff(ctx, panelX + (W - panelX) / 2, qy + side + pad * 2 + 44, 15, "rgba(255,255,255,0.85)");
+  scanSignoff(ctx, panelX + (W - panelX) / 2, qy + side + pad * 2 + 44, 18, "rgba(255,255,255,0.85)");
 
   const left = POCKET_SAFE + 8;
   const colW = panelX - left - 52;
   const r = SPLIT_RADIUS[card.photoSize];
   const lead = card.photoPosition !== "none" ? { height: r * 2 + 24, draw: (y: number) => avatar(ctx, card, left + r, y + r, r) } : undefined;
-  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: true, lead });
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 52, footSize: 25, center: true, lead });
 }
 
 /** Business card on one soft gradient with the code on a floating white card. */
@@ -840,14 +878,14 @@ export function renderPocketAurora(canvas: HTMLCanvasElement, card: PersonCard) 
   const qx = W - side - pad * 2 - 64;
   const qy = (H - side - pad * 2) / 2 - 24;
   whiteQrCard(ctx, card, qx, qy, side, pad, true);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 15, t.muted);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 18, t.muted);
 
   const left = POCKET_SAFE + 8;
   const colW = qx - left - 56;
   const r = SPLIT_RADIUS[card.photoSize];
   const ring = card.style === "dark" ? "rgba(255,255,255,0.14)" : "#ffffff";
   const lead = card.photoPosition !== "none" ? { height: r * 2 + 28, draw: (y: number) => ringedAvatar(ctx, card, left + r, y + r, r, ring) } : undefined;
-  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: true, lead });
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 52, footSize: 25, center: true, lead });
 }
 
 /** Desk card: details on top, the code on a full-width accent band below. */
@@ -964,7 +1002,7 @@ export function renderPocketMono(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = W - side - pad * 2 - 64;
   const qy = (H - side - pad * 2) / 2 - 22;
   outlinedQr(ctx, card, qx, qy, side, pad);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 18, t.muted);
 
   const divider = qx - 48;
   ctx.fillStyle = card.style === "dark" ? "#2d2d3d" : "#e8e6e3";
@@ -974,7 +1012,7 @@ export function renderPocketMono(canvas: HTMLCanvasElement, card: PersonCard) {
   const colW = divider - left - 44;
   const r = SPLIT_RADIUS[card.photoSize] * 0.78;
   const lead = card.photoPosition !== "none" ? { height: r * 2 + 22, draw: (y: number) => avatar(ctx, card, left + r, y + r, r) } : undefined;
-  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: true, lead });
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 52, footSize: 25, center: true, lead });
 }
 
 /** Typographic desk card. */
@@ -1076,7 +1114,7 @@ function detailsGroup(
   const gap = big ? 56 : 30;
   const leadH = lead?.height ?? 0;
   const footH = footerHeight(card, iconSize, footSize);
-  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 34 } : { name: 46, nameMin: 26, headline: 23, roles: 22 };
+  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 34 } : { name: 58, nameMin: 30, headline: 28, roles: 27 };
   const block = layoutText(ctx, card, width, bottom - top - leadH - footH - gap, sizes);
   const groupH = leadH + block.height + gap + footH;
   const offset = opts.center ? Math.max(0, (bottom - top - groupH) / 2) : 0;
@@ -1091,7 +1129,7 @@ function detailsGroup(
 }
 
 function textBlock(ctx: CanvasRenderingContext2D, card: PersonCard, t: Tone, x: number, top: number, w: number, maxH: number, big: boolean, align: CanvasTextAlign) {
-  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 34 } : { name: 46, nameMin: 26, headline: 23, roles: 22 };
+  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 34 } : { name: 58, nameMin: 30, headline: 28, roles: 27 };
   const block = layoutText(ctx, card, w, maxH, sizes);
   drawText(ctx, block, x, top, t as ReturnType<typeof palette>, align);
   return block.height;
@@ -1129,7 +1167,7 @@ export function renderPocketCover(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = W - side - pad * 2 - 64;
   const qy = 130;
   whiteQrCard(ctx, card, qx, qy, side, pad, true);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 18, t.muted);
 
   const left = POCKET_SAFE + 8;
   const colW = qx - left - 48;
@@ -1140,7 +1178,7 @@ export function renderPocketCover(canvas: HTMLCanvasElement, card: PersonCard) {
     top = band + r + 26;
   }
   // Icons sit in the header band here, so the group below carries only text and contact.
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 0, footSize: 20, center: true });
+  detailsGroup(ctx, card, t, { x: left, top, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 0, footSize: 25, center: true });
 }
 
 export function renderPosterCover(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1200,13 +1238,13 @@ export function renderPocketBold(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = W - side - pad * 2 - 64;
   const qy = (H - side - pad * 2) / 2 - 24;
   whiteQrCard(ctx, card, qx, qy, side, pad, true);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 15, t.muted);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 18, t.muted);
 
   const left = POCKET_SAFE + 8;
   const colW = qx - left - 52;
   const r = SPLIT_RADIUS[card.photoSize];
   const lead = card.photoPosition !== "none" ? { height: r * 2 + 26, draw: (y: number) => ringedAvatar(ctx, card, left + r, y + r, r, "rgba(255,255,255,0.35)") } : undefined;
-  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: true, lead });
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 52, footSize: 25, center: true, lead });
 }
 
 export function renderPosterBold(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1261,13 +1299,13 @@ export function renderPocketFrame(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = W - side - pad * 2 - POCKET_SAFE - 46;
   const qy = (H - side - pad * 2) / 2 - 22;
   outlinedQr(ctx, card, qx, qy, side, pad);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 18, t.muted);
 
   const left = POCKET_SAFE + 46;
   const colW = qx - left - 50;
   const r = SPLIT_RADIUS[card.photoSize] * 0.85;
   const lead = card.photoPosition !== "none" ? { height: r * 2 + 22, draw: (y: number) => avatar(ctx, card, left + r, y + r, r) } : undefined;
-  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE + 36, bottom: H - POCKET_SAFE - 36, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: true, lead });
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE + 36, bottom: H - POCKET_SAFE - 36, width: colW, align: "left", big: false, iconSize: 52, footSize: 25, center: true, lead });
 }
 
 export function renderPosterFrame(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1337,7 +1375,7 @@ export function renderPocketTicket(canvas: HTMLCanvasElement, card: PersonCard) 
   const qx = stubX + (W - stubX - side - pad * 2) / 2;
   const qy = (H - side - pad * 2) / 2 - 24;
   whiteQrCard(ctx, card, qx, qy, side, pad, false);
-  scanSignoff(ctx, stubX + (W - stubX) / 2, qy + side + pad * 2 + 40, 14, card.accent);
+  scanSignoff(ctx, stubX + (W - stubX) / 2, qy + side + pad * 2 + 40, 18, card.accent);
 
   const left = POCKET_SAFE + 8;
   const colW = stubX - left - 56;
@@ -1352,7 +1390,7 @@ export function renderPocketTicket(canvas: HTMLCanvasElement, card: PersonCard) 
       }
     },
   };
-  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: true, lead });
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 52, footSize: 25, center: true, lead });
 }
 
 export function renderPosterTicket(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1403,7 +1441,7 @@ export function renderPocketSpotlight(canvas: HTMLCanvasElement, card: PersonCar
     ctx.fillRect(panelW, 0, 8, H);
   }
 
-  const left = panelW + 56;
+  const left = panelW ? panelW + 56 : POCKET_SAFE + 8;
   const right = W - POCKET_SAFE;
   const side = 170;
   const pad = 12;
@@ -1411,10 +1449,10 @@ export function renderPocketSpotlight(canvas: HTMLCanvasElement, card: PersonCar
   const qx = right - box;
   const qy = H - POCKET_SAFE - box - 50;
   outlinedQr(ctx, card, qx, qy, side, pad);
-  scanSignoff(ctx, qx + box / 2, qy + box + 28, 12, t.muted);
+  scanSignoff(ctx, qx + box / 2, qy + box + 28, 15, t.muted);
 
   const footW = qx - left - 30;
-  const bottomOfFoot = footerStack(ctx, card, t, left, H - POCKET_SAFE, footW, "left", 42, 19);
+  const bottomOfFoot = footerStack(ctx, card, t, left, H - POCKET_SAFE, footW, "left", 48, 23);
   textBlock(ctx, card, t, left, POCKET_SAFE + 10, right - left, Math.min(qy, bottomOfFoot) - POCKET_SAFE - 30, false, "left");
 }
 
@@ -1500,7 +1538,7 @@ export const BACK_STYLES: { id: BackStyle; name: string }[] = [
  * at `baseline`. Kept narrower than a tall card, or the letter tops line up into a band across it.
  */
 function watermark(ctx: CanvasRenderingContext2D, text: string, size: number, cx: number, baseline: number, fill: string) {
-  const drawSize = Math.min(size, 500);
+  const drawSize = Math.min(size, 1000 / ctx.getTransform().a) * ctx.getTransform().a;
   const k = size / drawSize;
   const off = document.createElement("canvas");
   const octx = off.getContext("2d")!;
@@ -1688,7 +1726,7 @@ function backSeal(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H:
 
   const cx = W / 2;
   const headline = card.headline.trim();
-  const cy = H / 2 - (H > W ? m * 0.08 : headline ? m * 0.05 : 0);
+  const cy = H / 2 - (H > W ? m * 0.08 : headline ? m * 0.09 : m * 0.04);
   const R = m * 0.3;
   ctx.strokeStyle = ink;
   ctx.lineWidth = Math.max(3, m * 0.007);
@@ -1738,7 +1776,7 @@ function backSeal(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H:
   ctx.fillStyle = ink;
   ctx.fillText(initials, cx, cy + (mono.actualBoundingBoxAscent - mono.actualBoundingBoxDescent) / 2);
 
-  italicLine(ctx, headline, cx, cy + R + m * 0.1, m * 0.042, W - inset * 4, hexAlpha(card.accent, 0.85));
+  italicLine(ctx, headline, cx, cy + R + m * 0.085, m * 0.042, W - inset * 4, hexAlpha(card.accent, 0.85));
 }
 
 /** Bold and modern: near-black with huge outlined initials in the accent, the name set small below. */
@@ -1767,7 +1805,8 @@ function backOutline(ctx: CanvasRenderingContext2D, card: PersonCard, W: number,
   const capH = metrics.actualBoundingBoxAscent;
   const gapBelow = m * 0.09;
   const blockH = capH + gapBelow + nameSize + (headline ? nameSize * 1.9 : 0);
-  const top = (H - blockH) / 2;
+  // Raised a little so the HelloQR stamp at the foot has room.
+  const top = (H - blockH) / 2 - m * 0.05;
   ctx.textAlign = "center";
   // Lifted toward white so even a dark accent (slate, cocoa) stands out on near-black.
   const line = mix(card.accent, "#ffffff", 0.35);
@@ -1787,8 +1826,6 @@ function backOutline(ctx: CanvasRenderingContext2D, card: PersonCard, W: number,
     ctx.fillStyle = "rgba(244,244,247,0.6)";
     ctx.fillText(fitted.text, W / 2, nameBase + nameSize * 1.9);
   }
-  ctx.fillStyle = line;
-  ctx.fillRect(W / 2 - m * 0.04, H - Math.max(m * 0.09, POCKET_SAFE + 20), m * 0.08, Math.max(3, m * 0.006));
 }
 
 /** The accent covered in a tilted pattern of the initials, with a white label in the middle. */
@@ -1943,6 +1980,45 @@ function logoMark(ctx: CanvasRenderingContext2D, x: number, y: number, s: number
   }
 }
 
+/** The mark drawn off-screen with its blocks punched out, so whatever is behind it shows through. */
+function cutMark(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, ink: string) {
+  // Drawn at the target's real resolution, so the mark stays crisp in a high-resolution download.
+  const k = ctx.getTransform().a;
+  const px = s * k;
+  const off = document.createElement("canvas");
+  off.width = off.height = Math.ceil(px);
+  const octx = off.getContext("2d")!;
+  logoMark(octx, 0, 0, px, ink, "#000");
+  octx.globalCompositeOperation = "destination-out";
+  logoMark(octx, 0, 0, px, "rgba(0,0,0,0)", "#000");
+  ctx.drawImage(off, x, y, s, s);
+}
+
+/**
+ * A small "HelloQR" mark and wordmark, centred at the foot of every back except the HelloQR one,
+ * inside the safe margin. White on the dark and coloured backs, ink on the Seal's ivory.
+ */
+function brandStamp(ctx: CanvasRenderingContext2D, W: number, H: number, ink: string) {
+  const m = Math.min(W, H);
+  const size = m * 0.034;
+  const mark = size * 1.15;
+  const gap = size * 0.4;
+  const baseline = H > W ? H - m * 0.1 : H - POCKET_SAFE - size * 0.9;
+  ctx.save();
+  ctx.globalAlpha = 0.8;
+  ctx.font = `800 ${size}px ${brandFont()}`;
+  setSpacing(ctx, -size * 0.02);
+  const w = ctx.measureText("HelloQR").width;
+  const left = (W - (mark + gap + w)) / 2;
+  cutMark(ctx, left, baseline - mark * 0.86, mark, ink);
+  ctx.fillStyle = ink;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("HelloQR", left + mark + gap, baseline);
+  setSpacing(ctx, 0);
+  ctx.restore();
+}
+
 /** HelloQR's own wordmark font, whatever font the card uses. */
 const brandFont = () => cssVar("--font-jakarta", "sans-serif");
 
@@ -1982,14 +2058,7 @@ function backHelloQR(ctx: CanvasRenderingContext2D, card: PersonCard, W: number,
   const blockH = mark + m * 0.1 + tagSize;
   const top = (H - blockH) / 2;
   const left = (W - total) / 2;
-  // The mark is drawn off-screen with its blocks punched out, so the gradient shows through them.
-  const off = document.createElement("canvas");
-  off.width = off.height = Math.ceil(mark);
-  const octx = off.getContext("2d")!;
-  logoMark(octx, 0, 0, mark, ink, "#000");
-  octx.globalCompositeOperation = "destination-out";
-  logoMark(octx, 0, 0, mark, "rgba(0,0,0,0)", "#000");
-  ctx.drawImage(off, left, top);
+  cutMark(ctx, left, top, mark, ink);
   ctx.fillStyle = ink;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -2019,6 +2088,9 @@ function renderBack(canvas: HTMLCanvasElement, card: PersonCard, W: number, H: n
   const ctx = canvas.getContext("2d")!;
   ctx.textBaseline = "alphabetic";
   (BACKS[style] ?? backFoil)(ctx, card, W, H);
+  if (style !== "helloqr") {
+    brandStamp(ctx, W, H, style === "seal" ? mix(card.accent, "#0b0b14", 0.25) : "#ffffff");
+  }
 }
 
 export function renderPocketBack(canvas: HTMLCanvasElement, card: PersonCard, style: BackStyle = "foil") {
@@ -2196,7 +2268,7 @@ export function renderPocketLuxe(canvas: HTMLCanvasElement, card: PersonCard) {
   const side = 200;
   const qx = W - 92 - side;
   const qy = (H - side) / 2 - 22;
-  luxeQr(ctx, card, t, qx, qy, side, 15);
+  luxeQr(ctx, card, t, qx, qy, side, 18);
 
   const divider = qx - 58;
   ctx.fillStyle = t.line;
@@ -2206,8 +2278,8 @@ export function renderPocketLuxe(canvas: HTMLCanvasElement, card: PersonCard) {
 
   const left = 88;
   const colW = divider - left - 44;
-  const footTop = footerStack(ctx, card, t, left, H - 70, colW, "left", card.linkTypes.length ? 38 : 0, 21);
-  const sizes = { name: 56, title: 22, roles: 23 };
+  const footTop = footerStack(ctx, card, t, left, H - 70, colW, "left", card.linkTypes.length ? 44 : 0, 25);
+  const sizes = { name: 64, title: 26, roles: 27 };
   const h = luxeText(ctx, card, t, left, 0, colW, sizes, "left", false);
   const space = footTop - 60;
   luxeText(ctx, card, t, left, Math.max(70, 70 + (space - 70 - h) / 2), colW, sizes, "left", true);
@@ -2270,8 +2342,8 @@ export function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
-/** Saves the canvas as a PNG that records PRINT_DPI, so print software opens it at its real size. */
-export function downloadCanvas(canvas: HTMLCanvasElement, filename: string): Promise<void> {
+/** Saves the canvas as a PNG that records `dpi`, so print software opens it at its real size. */
+export function downloadCanvas(canvas: HTMLCanvasElement, filename: string, dpi = PRINT_DPI): Promise<void> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (!blob) {
@@ -2281,7 +2353,7 @@ export function downloadCanvas(canvas: HTMLCanvasElement, filename: string): Pro
       void blob
         .arrayBuffer()
         .then((buf) => {
-          downloadBlob(new Blob([new Uint8Array(setPngDpi(new Uint8Array(buf), PRINT_DPI))], { type: "image/png" }), filename);
+          downloadBlob(new Blob([new Uint8Array(setPngDpi(new Uint8Array(buf), dpi))], { type: "image/png" }), filename);
           resolve();
         })
         .catch(reject);

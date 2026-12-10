@@ -6,6 +6,7 @@ import { initials } from "@/components/Avatar";
 import { useAccount } from "@/components/dashboard/DashboardShell";
 import {
   BACK_STYLES,
+  DOWNLOAD_SCALE,
   type BackStyle,
   type CardStyle,
   downloadBlob,
@@ -16,6 +17,7 @@ import {
   type PhotoPosition,
   type PhotoSize,
   POCKET_PRINT,
+  PRINT_DPI,
   renderPocketAurora,
   renderPocketBack,
   renderPocketBento,
@@ -42,6 +44,7 @@ import {
   renderPosterSpotlight,
   renderPosterTicket,
   renderQrOnly,
+  scaledCanvas,
   setCardFont,
   setCardScript,
   setCardSerif,
@@ -87,7 +90,7 @@ const DESIGNS: { id: Design; name: string; size: string; tip: string }[] = [
     id: "pocket",
     name: "Business card",
     size: "90 × 60 mm",
-    tip: "A 90 × 60 mm, 300 dpi print file: the background runs to the edges and everything that matters stays inside the central 80 × 50 mm (the dashed line in the preview).",
+    tip: "A 90 × 60 mm, 600 dpi print file: the background runs to the edges and everything that matters stays inside the central 80 × 50 mm (the dashed line in the preview).",
   },
   { id: "poster", name: "Desk card", size: "A6 · 105 × 148 mm", tip: "For a desk stand, a lanyard pouch, a booth or the back of a laptop." },
   { id: "qr", name: "QR only", size: "1024 px", tip: "For slides, stickers and your own designs. SVG stays sharp at any size." },
@@ -312,14 +315,33 @@ export default function QrStudioPage() {
     });
   });
 
+  /** Draws the chosen side again at DOWNLOAD_SCALE (600 dpi) rather than saving the 300 dpi preview. */
   async function downloadPng(side: "front" | "back" = "front") {
-    const canvas = side === "back" ? backRef.current : canvasRef.current;
-    if (!canvas) {
-      return;
-    }
+    const name = `helloqr-${username}-${opts.design}${side === "back" ? "-back" : ""}.png`;
     setBusy(true);
     try {
-      await downloadCanvas(canvas, `helloqr-${username}-${opts.design}${side === "back" ? "-back" : ""}.png`);
+      setCardFont(CARD_FONTS[fontKey]);
+      if (opts.design === "qr") {
+        if (canvasRef.current) {
+          await downloadCanvas(canvasRef.current, name);
+        }
+        return;
+      }
+      const S = DOWNLOAD_SCALE;
+      const drawPocket = (c: HTMLCanvasElement) => (side === "back" ? renderPocketBack(c, card, backStyle) : RENDERERS[opts.layout].pocket(c, card));
+      let out: HTMLCanvasElement;
+      if (opts.design === "pocket") {
+        out = document.createElement("canvas");
+        renderPocketPrint(out, drawPocket, S);
+      } else {
+        out = scaledCanvas(S);
+        if (side === "back") {
+          renderPosterBack(out, card, backStyle);
+        } else {
+          RENDERERS[opts.layout].poster(out, card);
+        }
+      }
+      await downloadCanvas(out, name, PRINT_DPI * S);
     } finally {
       setBusy(false);
     }
