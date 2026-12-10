@@ -49,6 +49,15 @@ test("WhatsApp numbers must carry a country code", () => {
   assert.ok(norm("whatsapp", "+91 abc").error);
 });
 
+test("WhatsApp also takes a group or channel invite link", () => {
+  const invite = "https://chat.whatsapp.com/EDTxeF2zQScLrgYTutf90M";
+  assert.deepEqual(norm("whatsapp", invite), { value: invite });
+  assert.equal(hrefFor({ type: "whatsapp", value: invite }), invite);
+  assert.equal(displayValue({ type: "whatsapp", value: invite }), "chat.whatsapp.com/EDTxeF2zQScLrgYTutf90M");
+  assert.ok(norm("whatsapp", "https://example.com/EDTxeF2z").error);
+  assert.equal(hrefFor({ type: "whatsapp", value: "https://evil.example/x" }), null);
+});
+
 test("hrefFor re-validates stored values and never emits a script URL", () => {
   assert.equal(hrefFor({ type: "linkedin", value: "kunal" }), "https://www.linkedin.com/in/kunal");
   assert.equal(hrefFor({ type: "whatsapp", value: "919876543210" }), "https://wa.me/919876543210");
@@ -129,4 +138,17 @@ test("CSV quotes cells and defuses formulas", () => {
     ['=HYPERLINK("x")', 'said "hi", left'],
   ]);
   assert.equal(csv, '﻿"Name","Note"\r\n"\'=HYPERLINK(""x"")","said ""hi"", left"\r\n');
+});
+
+test("setPngDpi records the print resolution so the card opens at its real size", async () => {
+  const { getPngDpi, setPngDpi } = await import("../src/lib/png.ts");
+  // A 1 × 1 PNG with no pHYs chunk.
+  const png = Uint8Array.from(
+    atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+    (c) => c.charCodeAt(0),
+  );
+  assert.equal(getPngDpi(png), null);
+  const out = setPngDpi(png, 300);
+  assert.equal(getPngDpi(out), 300);
+  assert.equal(getPngDpi(setPngDpi(out, 600)), 600, "an existing pHYs is replaced, not duplicated");
 });

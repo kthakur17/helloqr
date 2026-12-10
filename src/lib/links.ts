@@ -63,7 +63,12 @@ export const LINK_SPECS: Record<LinkType, LinkSpec> = {
   },
   discord: { label: "Discord", kind: "url", hosts: ["discord.com", "discord.gg"], placeholder: "Server invite or profile URL" },
   telegram: { label: "Telegram", kind: "handle", hosts: ["t.me", "telegram.me"], base: "https://t.me/", prefix: "/", placeholder: "@username" },
-  whatsapp: { label: "WhatsApp", kind: "phone", placeholder: "+91 98765 43210 (with country code)" },
+  whatsapp: {
+    label: "WhatsApp",
+    kind: "phone",
+    hosts: ["chat.whatsapp.com", "whatsapp.com", "wa.me"],
+    placeholder: "+91 98765 43210, or a group / channel invite link",
+  },
   calendly: { label: "Calendly", kind: "url", hosts: ["calendly.com"], placeholder: "https://calendly.com/you" },
   behance: { label: "Behance", kind: "handle", hosts: ["behance.net"], base: "https://www.behance.net/", prefix: "/", placeholder: "username" },
   dribbble: { label: "Dribbble", kind: "handle", hosts: ["dribbble.com"], base: "https://dribbble.com/", prefix: "/", placeholder: "username" },
@@ -156,6 +161,15 @@ export function normalizeLinkValue(type: LinkType, raw: string): Normalized {
     case "email":
       return EMAIL_RE.test(input) && input.length <= 120 ? { value: input } : { error: "Enter a valid email address." };
     case "phone": {
+      // A group or channel invite link is kept as it is.
+      if (looksLikeUrl(input)) {
+        const url = parseHttpUrl(input);
+        if (!url || !hostMatches(url.hostname, spec.hosts ?? [])) {
+          return { error: `That isn't a ${spec.label} link.` };
+        }
+        url.protocol = "https:";
+        return { value: url.href };
+      }
       // WhatsApp links need the full international number. A 10-digit number without "+" could be
       // from any country, so it is refused rather than guessed (wa.me treats it as a username).
       const compact = input.replace(/[\s().-]/g, "");
@@ -200,6 +214,10 @@ export function hrefFor(link: Pick<LinkItem, "type" | "value">): string | null {
     case "email":
       return EMAIL_RE.test(value) ? `mailto:${value}` : null;
     case "phone": {
+      if (/^https:\/\//i.test(value)) {
+        const url = parseHttpUrl(value);
+        return url && hostMatches(url.hostname, spec.hosts ?? []) ? url.href : null;
+      }
       // Stored as "+<digits>" (older cards stored bare digits).
       const digits = value.replace(/^\+/, "");
       return PHONE_RE.test(digits) ? `https://wa.me/${digits}` : null;
@@ -216,7 +234,7 @@ export function displayValue(link: Pick<LinkItem, "type" | "value">): string {
   if (spec.kind === "email") {
     return link.value;
   }
-  if (spec.kind === "phone") {
+  if (spec.kind === "phone" && !/^https:\/\//i.test(link.value)) {
     return `+${link.value.replace(/^\+/, "")}`;
   }
   if (spec.kind === "handle" && !/^https:\/\//i.test(link.value)) {

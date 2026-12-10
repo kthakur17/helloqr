@@ -1,5 +1,5 @@
 import { brandPaths } from "@/lib/brandPaths";
-import { wrapAtSeparators } from "@/lib/headline";
+import { setPngDpi } from "@/lib/png";
 import { drawQr } from "@/lib/qr";
 import { safeImageSrc } from "@/lib/safeImage";
 import type { LinkType } from "@/lib/types";
@@ -17,7 +17,7 @@ export interface PersonCard {
   url: string;
   /** Printed only when showLink is on, e.g. "helloqr.vercel.app/kunal". */
   displayUrl: string;
-  /** Typed-in fallback for people who can't scan; off by default, the HelloQR logo shows instead. */
+  /** Typed-in fallback for people who can't scan; off by default. */
   showLink: boolean;
   accent: string;
   photo: HTMLImageElement | null;
@@ -52,11 +52,9 @@ export function setCardFont(font: { heading: string; headingWeight: number; body
 const sans = () => fontChoice?.body ?? cssVar("--font-inter", "sans-serif");
 const display = () => fontChoice?.heading ?? cssVar("--font-jakarta", "sans-serif");
 const nameWeight = () => fontChoice?.headingWeight ?? 800;
-// The HelloQR wordmark keeps the brand font whatever style the card uses.
-const brand = () => cssVar("--font-jakarta", "sans-serif");
 
 export async function loadCardFonts() {
-  const specs = [`400 40px ${sans()}`, `500 40px ${sans()}`, `${nameWeight()} 40px ${display()}`, `800 40px ${brand()}`];
+  const specs = [`400 40px ${sans()}`, `500 40px ${sans()}`, `${nameWeight()} 40px ${display()}`, `700 40px ${serif()}`, `italic 400 40px ${serif()}`, `400 40px ${script()}`, `800 40px ${cssVar("--font-jakarta", "sans-serif")}`];
   await Promise.all(specs.map((spec) => document.fonts.load(spec).catch(() => [])));
 }
 
@@ -96,64 +94,6 @@ function fitOrClip(ctx: CanvasRenderingContext2D, text: string, family: string, 
     out = `${out.slice(0, -2).trimEnd()}…`;
   }
   return { text: out, size: px };
-}
-
-function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word;
-    if (ctx.measureText(next).width <= maxWidth || !line) {
-      line = next;
-    } else {
-      lines.push(line);
-      line = word;
-    }
-  }
-  if (line) {
-    lines.push(line);
-  }
-  if (lines.length > maxLines) {
-    const kept = lines.slice(0, maxLines);
-    let last = kept[maxLines - 1];
-    while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
-      last = last.slice(0, -1);
-    }
-    kept[maxLines - 1] = `${last.trimEnd()}…`;
-    return kept;
-  }
-  return lines;
-}
-
-/**
- * Wraps into the same number of lines as `wrap`, breaking between the items of a list-style headline
- * when that fits, otherwise as evenly as possible, so a headline never ends with one stranded word
- * ("… Community / Builder").
- */
-function balancedWrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
-  const greedy = wrap(ctx, text, maxWidth, maxLines);
-  const natural = wrap(ctx, text, maxWidth, 99);
-  if (greedy.length < 2 || natural.length > maxLines) {
-    return greedy;
-  }
-  const byItem = wrapAtSeparators(text, natural.length, maxWidth, (s) => ctx.measureText(s).width);
-  if (byItem) {
-    return byItem;
-  }
-  let lo = maxWidth * 0.3;
-  let hi = maxWidth;
-  for (let i = 0; i < 14; i++) {
-    const mid = (lo + hi) / 2;
-    const attempt = wrap(ctx, text, mid, 99);
-    const fits = attempt.length === natural.length && attempt.every((l) => ctx.measureText(l).width <= mid);
-    if (fits) {
-      hi = mid;
-    } else {
-      lo = mid;
-    }
-  }
-  return wrap(ctx, text, hi, maxLines);
 }
 
 /** Cover-fits the (square) photo, or the accent colour with initials, into any rectangle. */
@@ -286,12 +226,52 @@ interface TextBlock {
   nameSize: number;
   headlineLines: string[];
   headlineSize: number;
-  roles: string;
+  roleLines: string[];
   rolesSize: number;
   height: number;
 }
 
-/** Measures name, headline and roles for a column, dropping detail until it fits `maxHeight`. */
+const ROLE_SEP = "  ·  ";
+
+/**
+ * Roles as whole items on as few lines as fit `maxWidth`, never cut mid-item: an item only moves to
+ * the next line. Shrinks the font down to `min` before using a third line; null when even that fails.
+ */
+function roleLines(ctx: CanvasRenderingContext2D, roles: string[], size: number, min: number, maxWidth: number): { lines: string[]; size: number } | null {
+  for (const maxLines of [2, 3]) {
+    for (let px = size; px >= min; px -= 1) {
+      ctx.font = `500 ${px}px ${sans()}`;
+      const lines: string[] = [];
+      let line = "";
+      let ok = true;
+      for (const role of roles) {
+        const next = line ? `${line}${ROLE_SEP}${role}` : role;
+        if (ctx.measureText(next).width <= maxWidth) {
+          line = next;
+        } else if (line && ctx.measureText(role).width <= maxWidth) {
+          lines.push(line);
+          line = role;
+        } else {
+          ok = false;
+          break;
+        }
+      }
+      if (ok && line) {
+        lines.push(line);
+      }
+      if (ok && lines.length <= maxLines) {
+        return { lines, size: px };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Measures name, headline and roles for a column. The headline stays on one line, shrinking to fit
+ * (an ellipsis only as a last resort); roles are never cut, they wrap by item. When the column is
+ * too short, everything shrinks first and the roles are dropped only as a last resort.
+ */
 function layoutText(
   ctx: CanvasRenderingContext2D,
   card: PersonCard,
@@ -299,39 +279,45 @@ function layoutText(
   maxHeight: number,
   sizes: { name: number; nameMin: number; headline: number; roles: number },
 ): TextBlock {
-  const attempt = (headlineMax: number, withRoles: boolean, scale: number): TextBlock => {
+  const roles = card.roles.map((r) => r.trim()).filter(Boolean);
+  const attempt = (withRoles: boolean, scale: number): TextBlock | null => {
     const fittedName = fitOrClip(ctx, card.name, display(), nameWeight(), sizes.name * scale, sizes.nameMin, width);
-    const name = fittedName.text;
-    const nameSize = fittedName.size;
-    const headlineSize = sizes.headline * scale;
-    ctx.font = `400 ${headlineSize}px ${sans()}`;
-    const headlineLines = card.headline ? balancedWrap(ctx, card.headline, width, headlineMax) : [];
-    let roles = "";
+    let headlineLines: string[] = [];
+    let headlineSize = sizes.headline * scale;
+    if (card.headline) {
+      const fitted = fitOrClip(ctx, card.headline, sans(), 400, headlineSize, headlineSize * 0.7, width);
+      headlineLines = [fitted.text];
+      headlineSize = fitted.size;
+    }
+    let lines: string[] = [];
     let rolesSize = sizes.roles * scale;
-    if (withRoles && card.roles.length) {
-      const fitted = fitOrClip(ctx, card.roles.slice(0, 3).join("  ·  "), sans(), 400, rolesSize, rolesSize * 0.85, width);
-      roles = fitted.text;
+    if (withRoles && roles.length) {
+      const fitted = roleLines(ctx, roles, rolesSize, rolesSize * 0.8, width);
+      if (!fitted) {
+        return null;
+      }
+      lines = fitted.lines;
       rolesSize = fitted.size;
     }
     const height =
-      nameSize * 1.05 +
-      (headlineLines.length ? headlineSize * 0.5 + headlineLines.length * headlineSize * 1.35 : 0) +
-      (roles ? rolesSize * 0.7 + rolesSize * 1.3 : 0);
-    return { name, nameSize, headlineLines, headlineSize, roles, rolesSize, height };
+      fittedName.size * 1.05 +
+      (headlineLines.length ? headlineSize * 0.5 + headlineSize * 1.35 : 0) +
+      (lines.length ? rolesSize * 0.7 + lines.length * rolesSize * 1.4 : 0);
+    return { name: fittedName.text, nameSize: fittedName.size, headlineLines, headlineSize, roleLines: lines, rolesSize, height };
   };
-  for (const [lines, roles, scale] of [
-    [2, true, 1],
-    [1, true, 1],
-    [2, false, 1],
-    [1, false, 1],
-    [1, false, 0.85],
+  for (const [withRoles, scale] of [
+    [true, 1],
+    [true, 0.9],
+    [true, 0.8],
+    [false, 1],
+    [false, 0.85],
   ] as const) {
-    const block = attempt(lines, roles, scale);
-    if (block.height <= maxHeight) {
+    const block = attempt(withRoles, scale);
+    if (block && block.height <= maxHeight) {
       return block;
     }
   }
-  return attempt(1, false, 0.75);
+  return attempt(false, 0.75)!;
 }
 
 function drawText(ctx: CanvasRenderingContext2D, block: TextBlock, x: number, top: number, p: ReturnType<typeof palette>, align: CanvasTextAlign) {
@@ -354,52 +340,16 @@ function drawText(ctx: CanvasRenderingContext2D, block: TextBlock, x: number, to
       y += block.headlineSize * 0.25;
     }
   }
-  if (block.roles) {
-    ctx.font = `400 ${block.rolesSize}px ${sans()}`;
+  if (block.roleLines.length) {
+    ctx.font = `500 ${block.rolesSize}px ${sans()}`;
     ctx.fillStyle = p.muted;
-    y += block.rolesSize * 0.7 + block.rolesSize * 1.05;
-    ctx.fillText(block.roles, x, y);
+    y += block.rolesSize * 0.7;
+    for (const line of block.roleLines) {
+      y += block.rolesSize * 1.05;
+      ctx.fillText(line, x, y);
+      y += block.rolesSize * 0.35;
+    }
   }
-}
-
-/** The HelloQR mark (see components/Logo.tsx), drawn in `ink` with its blocks cut out in `cut`. */
-function logoMark(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, ink: string, cut: string) {
-  const u = s / 28;
-  ctx.save();
-  ctx.fillStyle = ink;
-  ctx.beginPath();
-  ctx.roundRect(x, y, s, s, 7 * u);
-  ctx.fill();
-  ctx.fillStyle = cut;
-  for (const [bx, by, bs, br] of [
-    [7, 7, 5.5, 1.2],
-    [15.5, 7, 5.5, 1.2],
-    [7, 15.5, 5.5, 1.2],
-    [15.5, 15.5, 2.5, 0.6],
-    [18.5, 18.5, 2.5, 0.6],
-  ]) {
-    ctx.beginPath();
-    ctx.roundRect(x + bx * u, y + by * u, bs * u, bs * u, br * u);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-/** Mark plus "HelloQR" wordmark, sitting on `baseline`. */
-function logoLockup(ctx: CanvasRenderingContext2D, x: number, baseline: number, size: number, align: CanvasTextAlign, ink: string, cut: string) {
-  const mark = size * 1.2;
-  const gap = size * 0.4;
-  ctx.textBaseline = "alphabetic";
-  ctx.font = `800 ${size * 1.05}px ${brand()}`;
-  setSpacing(ctx, -size * 0.02);
-  const textW = ctx.measureText("HelloQR").width;
-  const total = mark + gap + textW;
-  const left = align === "center" ? x - total / 2 : align === "right" || align === "end" ? x - total : x;
-  logoMark(ctx, left, baseline - mark * 0.86, mark, ink, cut);
-  ctx.textAlign = "left";
-  ctx.fillStyle = ink;
-  ctx.fillText("HelloQR", left + mark + gap, baseline);
-  setSpacing(ctx, 0);
 }
 
 /** The typed link, only when the owner turned on "Show my link". Returns whether it drew. */
@@ -414,18 +364,42 @@ function linkLine(ctx: CanvasRenderingContext2D, card: Pick<PersonCard, "showLin
   return true;
 }
 
-/** "Scan to connect" with the HelloQR logo under it, centred on `cx`. Returns the y below the block. */
-function scanSignoff(ctx: CanvasRenderingContext2D, cx: number, y: number, size: number, labelColor: string, ink: string, cut: string) {
-  label(ctx, "Scan to connect", cx, y, size, labelColor, "center");
-  const baseline = y + size * 3;
-  logoLockup(ctx, cx, baseline, size * 1.3, "center", ink, cut);
-  return baseline + size * 0.6;
+/**
+ * "Scan to connect" under the code, centred on `cx`. The cards carry no HelloQR branding; the label
+ * sits a little lower than `y` so it stays centred in the space each layout leaves below the code.
+ */
+function scanSignoff(ctx: CanvasRenderingContext2D, cx: number, y: number, size: number, labelColor: string) {
+  label(ctx, "Scan to connect", cx, y + size * 0.9, size, labelColor, "center");
 }
 
 // ---------- layouts ----------
 
-/** 3.5 × 2 in business card at 300 dpi. */
-export const POCKET = { width: 1050, height: 600 };
+/**
+ * The business card: the whole 90 × 60 mm card, laid out at 1050 × 700. Backgrounds run to the
+ * edges; text, photos, codes, tiles and frames stay at least POCKET_SAFE in (5 mm on the card).
+ */
+export const POCKET = { width: 1050, height: 700 };
+/** 5 mm on the 1050 px wide business card, rounded up. */
+const POCKET_SAFE = 64;
+
+const mmToPx = (mm: number) => Math.round((mm / 25.4) * PRINT_DPI);
+
+/** Print resolution of every downloaded card. */
+export const PRINT_DPI = 300;
+
+/** Business card print file: 90 × 60 mm, with everything that matters inside the central 80 × 50 mm. */
+export const POCKET_PRINT = { widthMm: 90, heightMm: 60, safeMm: 5 };
+
+/** Draws a business-card design (laid out at POCKET size) into the 90 × 60 mm, 300 dpi print file. */
+export function renderPocketPrint(canvas: HTMLCanvasElement, draw: (c: HTMLCanvasElement) => void) {
+  const inner = document.createElement("canvas");
+  draw(inner);
+  canvas.width = mmToPx(POCKET_PRINT.widthMm);
+  canvas.height = mmToPx(POCKET_PRINT.heightMm);
+  const ctx = canvas.getContext("2d")!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(inner, 0, 0, canvas.width, canvas.height);
+}
 /** A6 portrait at 300 dpi: desk card, lanyard or event poster. */
 export const POSTER = { width: 1240, height: 1748 };
 
@@ -459,15 +433,15 @@ export function renderPocketCard(canvas: HTMLCanvasElement, card: PersonCard) {
 
   // QR column on the right; smaller beside a photo panel so the text keeps room.
   const side = panel ? 230 : 290;
-  const marginR = panel ? 52 : 64;
+  const marginR = POCKET_SAFE;
   const qx = W - side - marginR;
   const qy = Math.round((H - side) / 2) - 28;
   qrBlock(ctx, card, card.style, qx, qy, side);
-  scanSignoff(ctx, qx + side / 2, qy + side + 52, 15, p.muted, p.ink, card.style === "dark" ? "#0a0a0a" : "#ffffff");
+  scanSignoff(ctx, qx + side / 2, qy + side + 52, 15, p.muted);
 
-  const left = panel ? panelW + 48 : 76;
+  const left = panel ? panelW + 48 : POCKET_SAFE + 12;
   const colW = qx - (panel ? 44 : 56) - left;
-  const bottom = H - 60;
+  const bottom = H - POCKET_SAFE;
 
   // Bottom block: icons, contact line, address — stacked upwards from the bottom margin.
   let bottomTop = bottom - 22;
@@ -487,25 +461,25 @@ export function renderPocketCard(canvas: HTMLCanvasElement, card: PersonCard) {
   }
 
   // Top block: photo (above or beside) and the text, fitted into the space left.
-  const top = 64;
+  const top = POCKET_SAFE;
   const space = bottomTop - top - 24;
   if (card.photoPosition === "above") {
     const r = ABOVE_RADIUS[card.photoSize];
-    avatar(ctx, card, left + r, top + r, r);
-    const textTop = top + r * 2 + 26;
-    const block = layoutText(ctx, card, colW, space - r * 2 - 26, { name: 50, nameMin: 28, headline: 28, roles: 24 });
-    drawText(ctx, block, left, textTop, p, "left");
+    const block = layoutText(ctx, card, colW, space - r * 2 - 26, { name: 50, nameMin: 28, headline: 28, roles: 27 });
+    const groupTop = top + Math.max(0, (space - (r * 2 + 26 + block.height)) / 2);
+    avatar(ctx, card, left + r, groupTop + r, r);
+    drawText(ctx, block, left, groupTop + r * 2 + 26, p, "left");
   } else if (card.photoPosition === "beside") {
     const r = POCKET_RADIUS[card.photoSize];
     const textX = left + r * 2 + 28;
     const textW = colW - r * 2 - 28;
-    const block = layoutText(ctx, card, textW, space, { name: 46, nameMin: 28, headline: 27, roles: 23 });
+    const block = layoutText(ctx, card, textW, space, { name: 46, nameMin: 28, headline: 27, roles: 26 });
     const blockH = Math.max(block.height, r * 2);
     const blockTop = top + Math.max(0, (space - blockH) / 2);
     avatar(ctx, card, left + r, blockTop + blockH / 2, r);
     drawText(ctx, block, textX, blockTop + (blockH - block.height) / 2, p, "left");
   } else {
-    const block = layoutText(ctx, card, colW, space, { name: 56, nameMin: 30, headline: 30, roles: 25 });
+    const block = layoutText(ctx, card, colW, space, { name: 56, nameMin: 30, headline: 30, roles: 29 });
     drawText(ctx, block, left, top + Math.max(0, (space - block.height) / 2), p, "left");
   }
 }
@@ -532,7 +506,7 @@ export function renderPoster(canvas: HTMLCanvasElement, card: PersonCard) {
   } else {
     y += 40;
   }
-  const block = layoutText(ctx, card, textW, 330, { name: 78, nameMin: 42, headline: 38, roles: 32 });
+  const block = layoutText(ctx, card, textW, 330, { name: 78, nameMin: 42, headline: 38, roles: 36 });
   drawText(ctx, block, W / 2, y, p, "center");
   y += block.height + 40;
 
@@ -553,7 +527,7 @@ export function renderPoster(canvas: HTMLCanvasElement, card: PersonCard) {
   const side = Math.max(420, Math.min(620, H - reserved - (y + 30)));
   const qy = Math.min(y + 30, H - reserved - side);
   qrBlock(ctx, card, card.style, (W - side) / 2, qy, side);
-  scanSignoff(ctx, W / 2, qy + side + 70, 24, p.muted, p.ink, card.style === "dark" ? "#0a0a0a" : "#ffffff");
+  scanSignoff(ctx, W / 2, qy + side + 70, 24, p.muted);
 
   linkLine(ctx, card, W / 2, H - 80, 32, "center", W - 200, p.muted);
 }
@@ -646,7 +620,7 @@ function qrTile(ctx: CanvasRenderingContext2D, card: PersonCard, x: number, y: n
     quiet: 2,
     center: card.photoInQr ? { image: card.photo, initials: card.initials, color: card.accent } : null,
   });
-  scanSignoff(ctx, x + w / 2, qy + side + labelSize * 2.4, labelSize, "#6b6b80", "#1a1a2e", "#ffffff");
+  scanSignoff(ctx, x + w / 2, qy + side + labelSize * 2.4, labelSize, "#6b6b80");
 }
 
 const BENTO_PHOTO: Record<PhotoSize, number> = { s: 92, m: 116, l: 140 };
@@ -662,10 +636,10 @@ export function renderPocketBento(canvas: HTMLCanvasElement, card: PersonCard) {
   ctx.fillStyle = p.canvas;
   ctx.fillRect(0, 0, W, H);
 
-  const M = 30;
+  const M = POCKET_SAFE;
   const G = 16;
   const R = 26;
-  const qrW = 352;
+  const qrW = 340;
   const qrX = W - M - qrW;
   qrTile(ctx, card, qrX, M, qrW, H - M * 2, R, 288, 15);
 
@@ -683,7 +657,7 @@ export function renderPocketBento(canvas: HTMLCanvasElement, card: PersonCard) {
     top += size + 22;
   }
   const space = M + idH - pad - top;
-  const block = layoutText(ctx, card, textW, space, { name: 44, nameMin: 26, headline: 24, roles: 20 });
+  const block = layoutText(ctx, card, textW, space, { name: 44, nameMin: 26, headline: 24, roles: 23 });
   const textTop = card.photoPosition === "none" ? M + (idH - block.height) / 2 : top;
   drawText(ctx, block, M + pad, textTop, p, "left");
 
@@ -716,7 +690,7 @@ export function renderPosterBento(canvas: HTMLCanvasElement, card: PersonCard) {
     top += size + 36;
   }
   const space = M + idH - 48 - top;
-  const block = layoutText(ctx, card, fullW - 140, space, { name: 78, nameMin: 40, headline: 38, roles: 30 });
+  const block = layoutText(ctx, card, fullW - 140, space, { name: 78, nameMin: 40, headline: 38, roles: 34 });
   const textTop = card.photoPosition === "none" ? M + (idH - block.height) / 2 : top;
   drawText(ctx, block, W / 2, textTop, p, "center");
 
@@ -750,7 +724,7 @@ function glyphRow(ctx: CanvasRenderingContext2D, types: LinkType[], x: number, y
 
 /**
  * Contact line (and the link, if the owner asked for it), bottom-up from `bottom`.
- * The HelloQR logo lives under "Scan to connect", so this corner carries only contact details.
+ * The corner carries only contact details (and the link when the owner turns it on).
  * Returns the y above the block.
  */
 function footerLines(ctx: CanvasRenderingContext2D, card: PersonCard, x: number, bottom: number, maxW: number, t: Tone, size: number, align: CanvasTextAlign) {
@@ -838,22 +812,18 @@ export function renderPocketSplit(canvas: HTMLCanvasElement, card: PersonCard) {
   ctx.fillStyle = sheen;
   ctx.fillRect(panelX, 0, W - panelX, H);
 
-  const side = 250;
+  const side = 240;
   const pad = 20;
   const qx = panelX + (W - panelX - side - pad * 2) / 2;
   const qy = (H - side - pad * 2) / 2 - 26;
   whiteQrCard(ctx, card, qx, qy, side, pad, false);
-  scanSignoff(ctx, panelX + (W - panelX) / 2, qy + side + pad * 2 + 44, 15, "rgba(255,255,255,0.85)", "#ffffff", card.accent);
+  scanSignoff(ctx, panelX + (W - panelX) / 2, qy + side + pad * 2 + 44, 15, "rgba(255,255,255,0.85)");
 
-  const left = 64;
+  const left = POCKET_SAFE + 8;
   const colW = panelX - left - 52;
-  let top = 58;
-  if (card.photoPosition !== "none") {
-    const r = SPLIT_RADIUS[card.photoSize];
-    avatar(ctx, card, left + r, top + r, r);
-    top += r * 2 + 24;
-  }
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - 56, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: card.photoPosition === "none" });
+  const r = SPLIT_RADIUS[card.photoSize];
+  const lead = card.photoPosition !== "none" ? { height: r * 2 + 24, draw: (y: number) => avatar(ctx, card, left + r, y + r, r) } : undefined;
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: true, lead });
 }
 
 /** Business card on one soft gradient with the code on a floating white card. */
@@ -870,17 +840,14 @@ export function renderPocketAurora(canvas: HTMLCanvasElement, card: PersonCard) 
   const qx = W - side - pad * 2 - 64;
   const qy = (H - side - pad * 2) / 2 - 24;
   whiteQrCard(ctx, card, qx, qy, side, pad, true);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 15, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 15, t.muted);
 
-  const left = 68;
+  const left = POCKET_SAFE + 8;
   const colW = qx - left - 56;
-  let top = 60;
-  if (card.photoPosition !== "none") {
-    const r = SPLIT_RADIUS[card.photoSize];
-    ringedAvatar(ctx, card, left + r, top + r, r, card.style === "dark" ? "rgba(255,255,255,0.14)" : "#ffffff");
-    top += r * 2 + 28;
-  }
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - 56, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: card.photoPosition === "none" });
+  const r = SPLIT_RADIUS[card.photoSize];
+  const ring = card.style === "dark" ? "rgba(255,255,255,0.14)" : "#ffffff";
+  const lead = card.photoPosition !== "none" ? { height: r * 2 + 28, draw: (y: number) => ringedAvatar(ctx, card, left + r, y + r, r, ring) } : undefined;
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: true, lead });
 }
 
 /** Desk card: details on top, the code on a full-width accent band below. */
@@ -906,7 +873,7 @@ export function renderPosterSplit(canvas: HTMLCanvasElement, card: PersonCard) {
   const pad = 32;
   const qy = bandY + 48;
   whiteQrCard(ctx, card, (W - side - pad * 2) / 2, qy, side, pad, false);
-  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 62, 26, "rgba(255,255,255,0.88)", "#ffffff", card.accent);
+  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 62, 26, "rgba(255,255,255,0.88)");
 
   let top = 110;
   if (card.photoPosition !== "none") {
@@ -917,7 +884,7 @@ export function renderPosterSplit(canvas: HTMLCanvasElement, card: PersonCard) {
   const iconsH = card.linkTypes.length ? 80 : 0;
   const footerH = card.contact ? 110 : 60;
   const space = bandY - 70 - footerH - iconsH - top;
-  const block = layoutText(ctx, card, W - 200, space, { name: 80, nameMin: 42, headline: 38, roles: 30 });
+  const block = layoutText(ctx, card, W - 200, space, { name: 80, nameMin: 42, headline: 38, roles: 34 });
   drawText(ctx, block, W / 2, top, t as ReturnType<typeof palette>, "center");
   const y = top + block.height + 34;
   if (card.linkTypes.length) {
@@ -941,7 +908,7 @@ export function renderPosterAurora(canvas: HTMLCanvasElement, card: PersonCard) 
     ringedAvatar(ctx, card, W / 2, top + r, r, card.style === "dark" ? "rgba(255,255,255,0.14)" : "#ffffff");
     top += r * 2 + 50;
   }
-  const block = layoutText(ctx, card, W - 200, 300, { name: 80, nameMin: 42, headline: 38, roles: 30 });
+  const block = layoutText(ctx, card, W - 200, 300, { name: 80, nameMin: 42, headline: 38, roles: 34 });
   drawText(ctx, block, W / 2, top, t as ReturnType<typeof palette>, "center");
   let y = top + block.height + 40;
   if (card.linkTypes.length) {
@@ -954,7 +921,7 @@ export function renderPosterAurora(canvas: HTMLCanvasElement, card: PersonCard) 
   const side = Math.max(360, Math.min(520, footerTop - 200 - y - pad * 2));
   const qy = y + Math.max(20, (footerTop - 190 - y - side - pad * 2) / 2);
   whiteQrCard(ctx, card, (W - side - pad * 2) / 2, qy, side, pad, true);
-  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 60, 24, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 60, 24, t.muted);
   footerLines(ctx, card, W / 2, H - 90, W - 200, t, 30, "center");
 }
 
@@ -997,21 +964,17 @@ export function renderPocketMono(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = W - side - pad * 2 - 64;
   const qy = (H - side - pad * 2) / 2 - 22;
   outlinedQr(ctx, card, qx, qy, side, pad);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted);
 
   const divider = qx - 48;
   ctx.fillStyle = card.style === "dark" ? "#2d2d3d" : "#e8e6e3";
-  ctx.fillRect(divider, 64, 2, H - 128);
+  ctx.fillRect(divider, POCKET_SAFE + 16, 2, H - (POCKET_SAFE + 16) * 2);
 
-  const left = 68;
+  const left = POCKET_SAFE + 8;
   const colW = divider - left - 44;
-  let top = 62;
-  if (card.photoPosition !== "none") {
-    const r = SPLIT_RADIUS[card.photoSize] * 0.78;
-    avatar(ctx, card, left + r, top + r, r);
-    top += r * 2 + 22;
-  }
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - 60, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: card.photoPosition === "none" });
+  const r = SPLIT_RADIUS[card.photoSize] * 0.78;
+  const lead = card.photoPosition !== "none" ? { height: r * 2 + 22, draw: (y: number) => avatar(ctx, card, left + r, y + r, r) } : undefined;
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: true, lead });
 }
 
 /** Typographic desk card. */
@@ -1034,7 +997,7 @@ export function renderPosterMono(canvas: HTMLCanvasElement, card: PersonCard) {
     avatar(ctx, card, left + r, top + r, r);
     top += r * 2 + 48;
   }
-  const block = layoutText(ctx, card, colW, 340, { name: 92, nameMin: 44, headline: 38, roles: 30 });
+  const block = layoutText(ctx, card, colW, 340, { name: 92, nameMin: 44, headline: 38, roles: 34 });
   drawText(ctx, block, left, top, t as ReturnType<typeof palette>, "left");
   let y = top + block.height + 56;
   if (card.linkTypes.length) {
@@ -1047,7 +1010,7 @@ export function renderPosterMono(canvas: HTMLCanvasElement, card: PersonCard) {
   const side = Math.max(340, Math.min(500, footerTop - 190 - y - pad * 2));
   const qy = y + Math.max(10, (footerTop - 180 - y - side - pad * 2) / 2);
   outlinedQr(ctx, card, left, qy, side, pad);
-  scanSignoff(ctx, left + side / 2 + pad, qy + side + pad * 2 + 56, 24, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, left + side / 2 + pad, qy + side + pad * 2 + 56, 24, t.muted);
   footerLines(ctx, card, left, H - 100, colW, t, 30, "left");
 }
 
@@ -1095,16 +1058,30 @@ function detailsGroup(
   ctx: CanvasRenderingContext2D,
   card: PersonCard,
   t: Tone,
-  opts: { x: number; top: number; bottom: number; width: number; align: "left" | "center"; big: boolean; iconSize: number; footSize: number; center?: boolean },
+  opts: {
+    x: number;
+    top: number;
+    bottom: number;
+    width: number;
+    align: "left" | "center";
+    big: boolean;
+    iconSize: number;
+    footSize: number;
+    center?: boolean;
+    /** Drawn above the text (a photo, a label), moving with the group: `draw` gets its top y. */
+    lead?: { height: number; draw: (y: number) => void };
+  },
 ) {
-  const { x, top, bottom, width, align, big, iconSize, footSize } = opts;
+  const { x, top, bottom, width, align, big, iconSize, footSize, lead } = opts;
   const gap = big ? 56 : 30;
+  const leadH = lead?.height ?? 0;
   const footH = footerHeight(card, iconSize, footSize);
-  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 30 } : { name: 46, nameMin: 26, headline: 23, roles: 19 };
-  const block = layoutText(ctx, card, width, bottom - top - footH - gap, sizes);
-  const groupH = block.height + gap + footH;
+  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 34 } : { name: 46, nameMin: 26, headline: 23, roles: 22 };
+  const block = layoutText(ctx, card, width, bottom - top - leadH - footH - gap, sizes);
+  const groupH = leadH + block.height + gap + footH;
   const offset = opts.center ? Math.max(0, (bottom - top - groupH) / 2) : 0;
-  drawText(ctx, block, x, top + offset, t as ReturnType<typeof palette>, align);
+  lead?.draw(top + offset);
+  drawText(ctx, block, x, top + offset + leadH, t as ReturnType<typeof palette>, align);
   const footBottom = Math.min(bottom, top + offset + groupH);
   if (iconSize) {
     footerStack(ctx, card, t, x, footBottom, width, align, iconSize, footSize);
@@ -1114,7 +1091,7 @@ function detailsGroup(
 }
 
 function textBlock(ctx: CanvasRenderingContext2D, card: PersonCard, t: Tone, x: number, top: number, w: number, maxH: number, big: boolean, align: CanvasTextAlign) {
-  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 30 } : { name: 46, nameMin: 26, headline: 23, roles: 19 };
+  const sizes = big ? { name: 80, nameMin: 42, headline: 38, roles: 34 } : { name: 46, nameMin: 26, headline: 23, roles: 22 };
   const block = layoutText(ctx, card, w, maxH, sizes);
   drawText(ctx, block, x, top, t as ReturnType<typeof palette>, align);
   return block.height;
@@ -1139,22 +1116,22 @@ export function renderPocketCover(canvas: HTMLCanvasElement, card: PersonCard) {
   const t = tone(card.style);
   ctx.fillStyle = t.bg;
   ctx.fillRect(0, 0, W, H);
-  const band = 200;
+  const band = 230;
   ctx.fillStyle = card.accent;
   ctx.fillRect(0, 0, W, band);
   sheen(ctx, 0, 0, W, band, W * 0.7, -40, 520);
   if (card.linkTypes.length) {
-    glyphRow(ctx, card.linkTypes, 62, 46, 46, 2, 520, onColor(card.accent), "left");
+    glyphRow(ctx, card.linkTypes, POCKET_SAFE + 6, POCKET_SAFE, 46, 2, 520, onColor(card.accent), "left");
   }
 
   const side = 232;
   const pad = 18;
   const qx = W - side - pad * 2 - 64;
-  const qy = 104;
+  const qy = 130;
   whiteQrCard(ctx, card, qx, qy, side, pad, true);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted);
 
-  const left = 70;
+  const left = POCKET_SAFE + 8;
   const colW = qx - left - 48;
   let top = band + 34;
   if (card.photoPosition !== "none") {
@@ -1163,7 +1140,7 @@ export function renderPocketCover(canvas: HTMLCanvasElement, card: PersonCard) {
     top = band + r + 26;
   }
   // Icons sit in the header band here, so the group below carries only text and contact.
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - 54, width: colW, align: "left", big: false, iconSize: 0, footSize: 20 });
+  detailsGroup(ctx, card, t, { x: left, top, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 0, footSize: 20, center: true });
 }
 
 export function renderPosterCover(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1195,7 +1172,7 @@ export function renderPosterCover(canvas: HTMLCanvasElement, card: PersonCard) {
   const side = Math.max(320, Math.min(480, footTop - 170 - y - pad * 2));
   const qy = y + Math.max(10, (footTop - 160 - y - side - pad * 2) / 2);
   whiteQrCard(ctx, card, (W - side - pad * 2) / 2, qy, side, pad, true);
-  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 46, 22, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 46, 22, t.muted);
 }
 
 /** The whole card in the accent colour, deepened with a gradient; white type, white QR card. */
@@ -1223,17 +1200,13 @@ export function renderPocketBold(canvas: HTMLCanvasElement, card: PersonCard) {
   const qx = W - side - pad * 2 - 64;
   const qy = (H - side - pad * 2) / 2 - 24;
   whiteQrCard(ctx, card, qx, qy, side, pad, true);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 15, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 42, 15, t.muted);
 
-  const left = 68;
+  const left = POCKET_SAFE + 8;
   const colW = qx - left - 52;
-  let top = 58;
-  if (card.photoPosition !== "none") {
-    const r = SPLIT_RADIUS[card.photoSize];
-    ringedAvatar(ctx, card, left + r, top + r, r, "rgba(255,255,255,0.35)");
-    top += r * 2 + 26;
-  }
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - 56, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: card.photoPosition === "none" });
+  const r = SPLIT_RADIUS[card.photoSize];
+  const lead = card.photoPosition !== "none" ? { height: r * 2 + 26, draw: (y: number) => ringedAvatar(ctx, card, left + r, y + r, r, "rgba(255,255,255,0.35)") } : undefined;
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 46, footSize: 21, center: true, lead });
 }
 
 export function renderPosterBold(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1260,7 +1233,7 @@ export function renderPosterBold(canvas: HTMLCanvasElement, card: PersonCard) {
   const side = Math.max(340, Math.min(500, footTop - 180 - y - pad * 2));
   const qy = y + Math.max(10, (footTop - 170 - y - side - pad * 2) / 2);
   whiteQrCard(ctx, card, (W - side - pad * 2) / 2, qy, side, pad, true);
-  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 54, 24, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 54, 24, t.muted);
 }
 
 /** A clean card inside a fine accent border. */
@@ -1281,24 +1254,20 @@ export function renderPocketFrame(canvas: HTMLCanvasElement, card: PersonCard) {
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d")!;
-  const t = frame(ctx, W, H, card, 26, 4);
+  const t = frame(ctx, W, H, card, POCKET_SAFE, 4);
 
   const side = 232;
   const pad = 16;
-  const qx = W - side - pad * 2 - 76;
+  const qx = W - side - pad * 2 - POCKET_SAFE - 46;
   const qy = (H - side - pad * 2) / 2 - 22;
   outlinedQr(ctx, card, qx, qy, side, pad);
-  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, qx + side / 2 + pad, qy + side + pad * 2 + 40, 14, t.muted);
 
-  const left = 82;
+  const left = POCKET_SAFE + 46;
   const colW = qx - left - 50;
-  let top = 72;
-  if (card.photoPosition !== "none") {
-    const r = SPLIT_RADIUS[card.photoSize] * 0.85;
-    avatar(ctx, card, left + r, top + r, r);
-    top += r * 2 + 22;
-  }
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - 72, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: card.photoPosition === "none" });
+  const r = SPLIT_RADIUS[card.photoSize] * 0.85;
+  const lead = card.photoPosition !== "none" ? { height: r * 2 + 22, draw: (y: number) => avatar(ctx, card, left + r, y + r, r) } : undefined;
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE + 36, bottom: H - POCKET_SAFE - 36, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: true, lead });
 }
 
 export function renderPosterFrame(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1324,7 +1293,7 @@ export function renderPosterFrame(canvas: HTMLCanvasElement, card: PersonCard) {
   const side = Math.max(320, Math.min(480, footTop - 180 - y - pad * 2));
   const qy = y + Math.max(10, (footTop - 170 - y - side - pad * 2) / 2);
   outlinedQr(ctx, card, (W - side - pad * 2) / 2, qy, side, pad);
-  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 50, 22, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, W / 2, qy + side + pad * 2 + 50, 22, t.muted);
 }
 
 /** Perforation between the main part and the stub, with a notch at each end. */
@@ -1358,28 +1327,32 @@ export function renderPocketTicket(canvas: HTMLCanvasElement, card: PersonCard) 
   const t = tone(card.style);
   ctx.fillStyle = t.bg;
   ctx.fillRect(0, 0, W, H);
-  const stubX = 700;
+  const stubX = 680;
   ctx.fillStyle = hexAlpha(card.accent, card.style === "dark" ? 0.22 : 0.1);
   ctx.fillRect(stubX, 0, W - stubX, H);
   perforation(ctx, card, stubX, 0, stubX, H, 26);
 
-  const side = 236;
-  const pad = 16;
+  const side = 220;
+  const pad = 14;
   const qx = stubX + (W - stubX - side - pad * 2) / 2;
   const qy = (H - side - pad * 2) / 2 - 24;
   whiteQrCard(ctx, card, qx, qy, side, pad, false);
-  scanSignoff(ctx, stubX + (W - stubX) / 2, qy + side + pad * 2 + 40, 14, card.accent, t.ink, t.bg);
+  scanSignoff(ctx, stubX + (W - stubX) / 2, qy + side + pad * 2 + 40, 14, card.accent);
 
-  const left = 70;
+  const left = POCKET_SAFE + 8;
   const colW = stubX - left - 56;
-  label(ctx, "Hello, I'm", left, 84, 16, card.accent, "left");
-  let top = 108;
-  if (card.photoPosition !== "none") {
-    const r = SPLIT_RADIUS[card.photoSize] * 0.8;
-    avatar(ctx, card, left + r, top + r, r);
-    top += r * 2 + 20;
-  }
-  detailsGroup(ctx, card, t, { x: left, top, bottom: H - 56, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: card.photoPosition === "none" });
+  const r = SPLIT_RADIUS[card.photoSize] * 0.8;
+  const photo = card.photoPosition !== "none";
+  const lead = {
+    height: 40 + (photo ? r * 2 + 20 : 0),
+    draw: (y: number) => {
+      label(ctx, "Hello, I'm", left, y + 16, 16, card.accent, "left");
+      if (photo) {
+        avatar(ctx, card, left + r, y + 40 + r, r);
+      }
+    },
+  };
+  detailsGroup(ctx, card, t, { x: left, top: POCKET_SAFE, bottom: H - POCKET_SAFE, width: colW, align: "left", big: false, iconSize: 44, footSize: 20, center: true, lead });
 }
 
 export function renderPosterTicket(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1411,7 +1384,7 @@ export function renderPosterTicket(canvas: HTMLCanvasElement, card: PersonCard) 
   const box = side + pad * 2;
   const qy = stubY + (H - stubY - box - 150) / 2;
   whiteQrCard(ctx, card, (W - box) / 2, qy, side, pad, false);
-  scanSignoff(ctx, W / 2, qy + box + 50, 24, card.accent, t.ink, t.bg);
+  scanSignoff(ctx, W / 2, qy + box + 50, 24, card.accent);
 }
 
 /** Photo-forward: a full-height portrait down the left, details and a compact code beside it. */
@@ -1431,18 +1404,18 @@ export function renderPocketSpotlight(canvas: HTMLCanvasElement, card: PersonCar
   }
 
   const left = panelW + 56;
-  const right = W - 56;
-  const side = 160;
+  const right = W - POCKET_SAFE;
+  const side = 170;
   const pad = 12;
   const box = side + pad * 2;
   const qx = right - box;
-  const qy = H - 56 - box - 58;
+  const qy = H - POCKET_SAFE - box - 50;
   outlinedQr(ctx, card, qx, qy, side, pad);
-  scanSignoff(ctx, qx + box / 2, qy + box + 28, 12, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, qx + box / 2, qy + box + 28, 12, t.muted);
 
   const footW = qx - left - 30;
-  const bottomOfFoot = footerStack(ctx, card, t, left, H - 56, footW, "left", 42, 19);
-  textBlock(ctx, card, t, left, 64, right - left, Math.min(qy, bottomOfFoot) - 64 - 20, false, "left");
+  const bottomOfFoot = footerStack(ctx, card, t, left, H - POCKET_SAFE, footW, "left", 42, 19);
+  textBlock(ctx, card, t, left, POCKET_SAFE + 10, right - left, Math.min(qy, bottomOfFoot) - POCKET_SAFE - 30, false, "left");
 }
 
 export function renderPosterSpotlight(canvas: HTMLCanvasElement, card: PersonCard) {
@@ -1469,10 +1442,806 @@ export function renderPosterSpotlight(canvas: HTMLCanvasElement, card: PersonCar
   const box = side + pad * 2;
   const qy = H - 90 - box - 100;
   outlinedQr(ctx, card, W - 100 - box, qy, side, pad);
-  scanSignoff(ctx, W - 100 - box / 2, qy + box + 44, 20, t.muted, t.ink, t.bg);
+  scanSignoff(ctx, W - 100 - box / 2, qy + box + 44, 20, t.muted);
   const footW = W - 100 - box - left - 40;
   const bottomOfFoot = footerStack(ctx, card, t, left, H - 90, footW, "left", 64, 28);
   textBlock(ctx, card, t, left, top, W - 200, Math.min(qy, bottomOfFoot) - top - 30, true, "left");
+}
+
+// ---------- back side ----------
+
+/** Serif used for the back's monogram; the QR page sets it to its Playfair Display face. */
+let serifFamily = "Georgia, 'Times New Roman', serif";
+
+export function setCardSerif(family: string) {
+  serifFamily = family;
+}
+
+const serif = () => serifFamily;
+
+/** Gold foil: a metallic sweep across the given box, dark to bright and back. */
+function foil(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  g.addColorStop(0, "#8a6a2c");
+  g.addColorStop(0.22, "#d9bd78");
+  g.addColorStop(0.42, "#f6e6b4");
+  g.addColorStop(0.58, "#b8913f");
+  g.addColorStop(0.8, "#ecd391");
+  g.addColorStop(1, "#7e5f25");
+  return g;
+}
+
+/** A small gold diamond, centred on (cx, cy). */
+function diamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx + r, cy);
+  ctx.lineTo(cx, cy + r);
+  ctx.lineTo(cx - r, cy);
+  ctx.closePath();
+  ctx.fill();
+}
+
+
+export type BackStyle = "foil" | "signature" | "minimal" | "seal" | "outline" | "pattern" | "helloqr";
+
+export const BACK_STYLES: { id: BackStyle; name: string }[] = [
+  { id: "foil", name: "Gold foil" },
+  { id: "signature", name: "Signature" },
+  { id: "minimal", name: "Minimal" },
+  { id: "seal", name: "Seal" },
+  { id: "outline", name: "Outline" },
+  { id: "pattern", name: "Pattern" },
+  { id: "helloqr", name: "HelloQR" },
+];
+
+/**
+ * Faint oversized initials drawn off-screen and scaled into place, centred on `cx` with the baseline
+ * at `baseline`. Kept narrower than a tall card, or the letter tops line up into a band across it.
+ */
+function watermark(ctx: CanvasRenderingContext2D, text: string, size: number, cx: number, baseline: number, fill: string) {
+  const drawSize = Math.min(size, 500);
+  const k = size / drawSize;
+  const off = document.createElement("canvas");
+  const octx = off.getContext("2d")!;
+  octx.font = `700 ${drawSize}px ${serif()}`;
+  off.width = Math.ceil(octx.measureText(text).width + drawSize * 0.2);
+  off.height = Math.ceil(drawSize * 1.2);
+  octx.font = `700 ${drawSize}px ${serif()}`;
+  octx.textAlign = "center";
+  octx.fillStyle = fill;
+  octx.fillText(text, off.width / 2, drawSize * 0.95);
+  ctx.drawImage(off, cx - (off.width * k) / 2, baseline - drawSize * 0.95 * k, off.width * k, off.height * k);
+}
+
+/** The name in widely spaced capitals, shrunk to fit `maxW`, centred on `cx`. Returns the size used. */
+function spacedName(ctx: CanvasRenderingContext2D, name: string, cx: number, baseline: number, size: number, maxW: number, color: string) {
+  // Spacing is set first so the fit measures the name as it is drawn.
+  setSpacing(ctx, size * 0.34);
+  const fitted = fitOrClip(ctx, name.toUpperCase(), sans(), 500, size, size * 0.7, maxW);
+  ctx.font = `500 ${fitted.size}px ${sans()}`;
+  ctx.textAlign = "center";
+  ctx.fillStyle = color;
+  ctx.fillText(fitted.text, cx + size * 0.17, baseline);
+  setSpacing(ctx, 0);
+  return fitted.size;
+}
+
+/** The headline in serif italics, centred; nothing when there is none. */
+function italicLine(ctx: CanvasRenderingContext2D, text: string, cx: number, baseline: number, size: number, maxW: number, color: string) {
+  if (!text.trim()) {
+    return;
+  }
+  const tag = fitOrClip(ctx, text.trim(), serif(), 400, size, size * 0.75, maxW);
+  ctx.font = `italic 400 ${tag.size}px ${serif()}`;
+  ctx.textAlign = "center";
+  ctx.fillStyle = color;
+  ctx.fillText(tag.text, cx, baseline);
+}
+
+function pinstripes(ctx: CanvasRenderingContext2D, W: number, H: number, color: string, step: number) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let x = -H; x < W; x += step) {
+    ctx.moveTo(x, H);
+    ctx.lineTo(x + H, 0);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Foil-stamped premium card: a deep background tinted with the accent, a soft vignette and fine
+ * pinstripes, a double gold frame with corner diamonds, a gold serif monogram over faint oversized
+ * initials, a diamond divider, the name in spaced capitals and the headline in serif italics.
+ */
+function backFoil(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
+  const m = Math.min(W, H);
+  const portrait = H > W;
+  ctx.fillStyle = mix(card.accent, "#05050a", 0.78);
+  ctx.fillRect(0, 0, W, H);
+  const lit = ctx.createRadialGradient(W * 0.42, H * 0.38, 0, W * 0.42, H * 0.38, Math.max(W, H) * 0.75);
+  lit.addColorStop(0, hexAlpha(mix(card.accent, "#ffffff", 0.15), 0.3));
+  lit.addColorStop(1, hexAlpha(card.accent, 0));
+  ctx.fillStyle = lit;
+  ctx.fillRect(0, 0, W, H);
+  const vignette = ctx.createRadialGradient(W / 2, H / 2, m * 0.35, W / 2, H / 2, Math.max(W, H) * 0.78);
+  vignette.addColorStop(0, "rgba(0,0,0,0)");
+  vignette.addColorStop(1, "rgba(0,0,0,0.5)");
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+  pinstripes(ctx, W, H, "rgba(255,255,255,0.028)", m * 0.014);
+
+  const initials = card.initials || "?";
+  watermark(ctx, initials, m * (portrait ? 0.62 : 1.2), W * (portrait ? 0.56 : 0.62), H * (portrait ? 0.95 : 0.98), "rgba(233,207,138,0.055)");
+
+  const inset = Math.max(m * 0.055, POCKET_SAFE);
+  const gap = m * 0.018;
+  ctx.strokeStyle = foil(ctx, 0, 0, W, H);
+  ctx.lineWidth = Math.max(2, m * 0.0045);
+  ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
+  ctx.lineWidth = Math.max(1, m * 0.002);
+  ctx.globalAlpha = 0.7;
+  ctx.strokeRect(inset + gap, inset + gap, W - (inset + gap) * 2, H - (inset + gap) * 2);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = foil(ctx, 0, 0, W, H);
+  for (const [cx, cy] of [
+    [inset, inset],
+    [W - inset, inset],
+    [inset, H - inset],
+    [W - inset, H - inset],
+  ]) {
+    diamond(ctx, cx, cy, m * 0.014);
+  }
+
+  const monoSize = m * 0.36;
+  ctx.textAlign = "center";
+  ctx.font = `700 ${monoSize}px ${serif()}`;
+  setSpacing(ctx, monoSize * 0.04);
+  const mono = ctx.measureText(initials);
+  const monoH = mono.actualBoundingBoxAscent + mono.actualBoundingBoxDescent;
+  const nameSize = m * 0.046;
+  const tagSize = m * 0.04;
+  const dividerGap = m * 0.075;
+  const blockH = monoH + dividerGap * 2 + nameSize + (card.headline.trim() ? tagSize * 2.1 : 0);
+  const top = (H - blockH) / 2;
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.45)";
+  ctx.shadowBlur = m * 0.02;
+  ctx.shadowOffsetY = m * 0.006;
+  ctx.fillStyle = foil(ctx, W / 2 - mono.width / 2, top, W / 2 + mono.width / 2, top + monoH);
+  ctx.fillText(initials, W / 2 + monoSize * 0.02, top + mono.actualBoundingBoxAscent);
+  ctx.restore();
+  setSpacing(ctx, 0);
+
+  const divY = top + monoH + dividerGap;
+  const half = m * 0.13;
+  ctx.fillStyle = foil(ctx, W / 2 - half, divY, W / 2 + half, divY);
+  const hair = Math.max(1.5, m * 0.0028);
+  ctx.fillRect(W / 2 - half, divY - hair / 2, half - m * 0.03, hair);
+  ctx.fillRect(W / 2 + m * 0.03, divY - hair / 2, half - m * 0.03, hair);
+  diamond(ctx, W / 2, divY, m * 0.011);
+
+  const maxW = W - (inset + gap) * 2 - m * 0.12;
+  const nameBase = divY + dividerGap + nameSize * 0.75;
+  spacedName(ctx, card.name, W / 2, nameBase, nameSize, maxW, "#ead8a6");
+  italicLine(ctx, card.headline, W / 2, nameBase + tagSize * 1.9, tagSize, maxW, "rgba(234,216,166,0.72)");
+}
+
+/** Clean and bright: an accent gradient, a white sans monogram, a thin rule and the name. */
+function backMinimal(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
+  const m = Math.min(W, H);
+  const portrait = H > W;
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, card.accent);
+  g.addColorStop(1, mix(card.accent, "#0b0b14", 0.5));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  sheen(ctx, 0, 0, W, H, W * 0.15, 0, m * 0.9, 0.16);
+  const initials = card.initials || "?";
+  watermark(ctx, initials, m * (portrait ? 0.62 : 1.1), W * (portrait ? 0.56 : 0.6), H * (portrait ? 0.95 : 1.02), "rgba(255,255,255,0.06)");
+
+  const inset = Math.max(m * 0.06, POCKET_SAFE);
+  ctx.strokeStyle = "rgba(255,255,255,0.38)";
+  ctx.lineWidth = Math.max(2, m * 0.004);
+  ctx.beginPath();
+  ctx.roundRect(inset, inset, W - inset * 2, H - inset * 2, m * 0.04);
+  ctx.stroke();
+
+  const monoSize = m * 0.3;
+  ctx.textAlign = "center";
+  ctx.font = `${nameWeight()} ${monoSize}px ${display()}`;
+  setSpacing(ctx, monoSize * 0.06);
+  const monoH = ctx.measureText(initials).actualBoundingBoxAscent;
+  const nameSize = m * 0.05;
+  const ruleGap = m * 0.07;
+  const top = (H - (monoH + ruleGap * 2 + nameSize)) / 2;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(initials, W / 2 + monoSize * 0.03, top + monoH);
+  setSpacing(ctx, 0);
+  const ruleY = top + monoH + ruleGap;
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.fillRect(W / 2 - m * 0.06, ruleY - 1, m * 0.12, Math.max(2, m * 0.004));
+  spacedName(ctx, card.name, W / 2, ruleY + ruleGap + nameSize * 0.8, nameSize, W - inset * 4, "rgba(255,255,255,0.92)");
+}
+
+/** Letterpress on ivory: an accent seal with the name set round its ring and the monogram inside. */
+function backSeal(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
+  const m = Math.min(W, H);
+  const ink = mix(card.accent, "#0b0b14", 0.25);
+  ctx.fillStyle = "#f7f2e8";
+  ctx.fillRect(0, 0, W, H);
+  const warm = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.7);
+  warm.addColorStop(0, "rgba(255,255,255,0.7)");
+  warm.addColorStop(1, "rgba(214,200,170,0.35)");
+  ctx.fillStyle = warm;
+  ctx.fillRect(0, 0, W, H);
+  pinstripes(ctx, W, H, "rgba(90,70,30,0.035)", m * 0.012);
+
+  // Thin accent border close to the edge.
+  const inset = Math.max(m * 0.045, POCKET_SAFE);
+  ctx.strokeStyle = hexAlpha(ink, 0.55);
+  ctx.lineWidth = Math.max(1.5, m * 0.0025);
+  ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
+
+  const cx = W / 2;
+  const headline = card.headline.trim();
+  const cy = H / 2 - (H > W ? m * 0.08 : headline ? m * 0.05 : 0);
+  const R = m * 0.3;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = Math.max(3, m * 0.007);
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.lineWidth = Math.max(1.5, m * 0.0025);
+  ctx.beginPath();
+  ctx.arc(cx, cy, R * 0.78, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // The name round the top of the band between the rings, with a diamond at the bottom.
+  const band = (R + R * 0.78) / 2;
+  const textSize = m * 0.042;
+  ctx.font = `600 ${textSize}px ${sans()}`;
+  ctx.fillStyle = ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const label = card.name.toUpperCase();
+  const tracking = textSize * 0.32;
+  const widths = [...label].map((ch) => ctx.measureText(ch).width + tracking);
+  const total = widths.reduce((a, b) => a + b, 0) - tracking;
+  const maxArc = Math.PI * 1.35;
+  const scale = Math.min(1, (maxArc * band) / total);
+  if (scale < 1) {
+    ctx.font = `600 ${textSize * scale}px ${sans()}`;
+  }
+  let angle = -Math.PI / 2 - (total * scale) / band / 2;
+  [...label].forEach((ch, i) => {
+    const w = widths[i] * scale;
+    ctx.save();
+    ctx.translate(cx + Math.cos(angle + w / band / 2) * band, cy + Math.sin(angle + w / band / 2) * band);
+    ctx.rotate(angle + w / band / 2 + Math.PI / 2);
+    ctx.fillText(ch, 0, 0);
+    ctx.restore();
+    angle += w / band;
+  });
+  diamond(ctx, cx, cy + band, m * 0.012);
+  diamond(ctx, cx - band * Math.sin(0.35), cy + band * Math.cos(0.35), m * 0.007);
+  diamond(ctx, cx + band * Math.sin(0.35), cy + band * Math.cos(0.35), m * 0.007);
+  ctx.textBaseline = "alphabetic";
+
+  const initials = card.initials || "?";
+  const monoSize = R * 0.82;
+  ctx.font = `700 ${monoSize}px ${serif()}`;
+  const mono = ctx.measureText(initials);
+  ctx.fillStyle = ink;
+  ctx.fillText(initials, cx, cy + (mono.actualBoundingBoxAscent - mono.actualBoundingBoxDescent) / 2);
+
+  italicLine(ctx, headline, cx, cy + R + m * 0.1, m * 0.042, W - inset * 4, hexAlpha(card.accent, 0.85));
+}
+
+/** Bold and modern: near-black with huge outlined initials in the accent, the name set small below. */
+function backOutline(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
+  const m = Math.min(W, H);
+  ctx.fillStyle = "#0b0b10";
+  ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, H * 0.42, 0, W / 2, H * 0.42, Math.max(W, H) * 0.6);
+  glow.addColorStop(0, hexAlpha(card.accent, 0.28));
+  glow.addColorStop(1, hexAlpha(card.accent, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  const initials = card.initials || "?";
+  let size = m * 0.62;
+  ctx.font = `${nameWeight()} ${size}px ${display()}`;
+  const fitW = W * 0.82;
+  const measured = ctx.measureText(initials).width;
+  if (measured > fitW) {
+    size *= fitW / measured;
+    ctx.font = `${nameWeight()} ${size}px ${display()}`;
+  }
+  const metrics = ctx.measureText(initials);
+  const nameSize = m * 0.044;
+  const headline = card.headline.trim();
+  const capH = metrics.actualBoundingBoxAscent;
+  const gapBelow = m * 0.09;
+  const blockH = capH + gapBelow + nameSize + (headline ? nameSize * 1.9 : 0);
+  const top = (H - blockH) / 2;
+  ctx.textAlign = "center";
+  // Lifted toward white so even a dark accent (slate, cocoa) stands out on near-black.
+  const line = mix(card.accent, "#ffffff", 0.35);
+  ctx.strokeStyle = line;
+  ctx.lineWidth = Math.max(2.5, m * 0.006);
+  ctx.lineJoin = "round";
+  ctx.strokeText(initials, W / 2, top + capH);
+  // A second, offset outline gives the letters depth.
+  ctx.strokeStyle = hexAlpha(line, 0.3);
+  ctx.strokeText(initials, W / 2 + m * 0.012, top + capH + m * 0.012);
+
+  const nameBase = top + capH + gapBelow + nameSize * 0.8;
+  spacedName(ctx, card.name, W / 2, nameBase, nameSize, W * 0.84, "#f4f4f7");
+  if (headline) {
+    const fitted = fitOrClip(ctx, headline, sans(), 400, nameSize * 0.85, nameSize * 0.65, W * 0.8);
+    ctx.font = `400 ${fitted.size}px ${sans()}`;
+    ctx.fillStyle = "rgba(244,244,247,0.6)";
+    ctx.fillText(fitted.text, W / 2, nameBase + nameSize * 1.9);
+  }
+  ctx.fillStyle = line;
+  ctx.fillRect(W / 2 - m * 0.04, H - Math.max(m * 0.09, POCKET_SAFE + 20), m * 0.08, Math.max(3, m * 0.006));
+}
+
+/** The accent covered in a tilted pattern of the initials, with a white label in the middle. */
+function backPattern(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
+  const m = Math.min(W, H);
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, mix(card.accent, "#ffffff", 0.06));
+  g.addColorStop(1, mix(card.accent, "#0b0b14", 0.35));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  const initials = card.initials || "?";
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate(-Math.PI / 9);
+  const cell = m * 0.16;
+  ctx.font = `700 ${cell * 0.42}px ${serif()}`;
+  ctx.fillStyle = "rgba(255,255,255,0.1)";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const span = Math.max(W, H) * 0.9;
+  for (let y = -span, row = 0; y <= span; y += cell * 0.62, row++) {
+    for (let x = -span + (row % 2 ? cell / 2 : 0); x <= span; x += cell) {
+      ctx.fillText(initials, x, y);
+    }
+  }
+  ctx.restore();
+  ctx.textBaseline = "alphabetic";
+
+  const headline = card.headline.trim();
+  const lw = H > W ? W * 0.8 : Math.min(W * 0.62, m * 1.05);
+  const lh = m * (headline ? 0.62 : 0.54);
+  const lx = (W - lw) / 2;
+  const ly = (H - lh) / 2;
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.25)";
+  ctx.shadowBlur = m * 0.05;
+  ctx.shadowOffsetY = m * 0.012;
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.roundRect(lx, ly, lw, lh, m * 0.035);
+  ctx.fill();
+  ctx.restore();
+
+  const monoSize = lh * 0.42;
+  ctx.font = `700 ${monoSize}px ${serif()}`;
+  ctx.textAlign = "center";
+  ctx.fillStyle = card.accent;
+  const monoBase = ly + lh * 0.5;
+  ctx.fillText(initials, W / 2, monoBase);
+  ctx.fillRect(W / 2 - m * 0.04, monoBase + lh * 0.07, m * 0.08, Math.max(2, m * 0.004));
+  const nameBase = monoBase + lh * 0.2;
+  spacedName(ctx, card.name, W / 2, nameBase, m * 0.04, lw * 0.86, "#1a1a2e");
+  if (headline) {
+    italicLine(ctx, headline, W / 2, nameBase + m * 0.07, m * 0.034, lw * 0.86, "#6b6b80");
+  }
+}
+
+/** Handwritten script for the Signature back; the QR page sets it to its signature face. */
+let scriptFamily = "'Brush Script MT', cursive";
+
+export function setCardScript(family: string) {
+  scriptFamily = family;
+}
+
+const script = () => scriptFamily;
+
+/**
+ * The name as a gold signature across large, faint serif initials, on dark textured stock: the look
+ * of a signed, embossed card. Nothing else on it.
+ */
+function backSignature(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
+  const m = Math.min(W, H);
+  ctx.fillStyle = mix(card.accent, "#06080d", 0.86);
+  ctx.fillRect(0, 0, W, H);
+  const lit = ctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.max(W, H) * 0.7);
+  lit.addColorStop(0, hexAlpha(mix(card.accent, "#ffffff", 0.25), 0.12));
+  lit.addColorStop(1, hexAlpha(card.accent, 0));
+  ctx.fillStyle = lit;
+  ctx.fillRect(0, 0, W, H);
+  const vignette = ctx.createRadialGradient(W / 2, H / 2, m * 0.35, W / 2, H / 2, Math.max(W, H) * 0.8);
+  vignette.addColorStop(0, "rgba(0,0,0,0)");
+  vignette.addColorStop(1, "rgba(0,0,0,0.5)");
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+  // A fine linen weave: pinstripes both ways.
+  pinstripes(ctx, W, H, "rgba(255,255,255,0.018)", m * 0.011);
+  ctx.save();
+  ctx.translate(W, 0);
+  ctx.scale(-1, 1);
+  pinstripes(ctx, W, H, "rgba(255,255,255,0.014)", m * 0.011);
+  ctx.restore();
+
+  // Initials in a high-contrast serif, soft grey, filling the middle.
+  const initials = card.initials || "?";
+  let size = m * 0.62;
+  ctx.font = `600 ${size}px ${serif()}`;
+  const fitW = W * 0.62;
+  const wide = ctx.measureText(initials).width;
+  if (wide > fitW) {
+    size *= fitW / wide;
+    ctx.font = `600 ${size}px ${serif()}`;
+  }
+  const mono = ctx.measureText(initials);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "rgba(205,212,224,0.2)";
+  ctx.fillText(initials, W / 2, H / 2 + (mono.actualBoundingBoxAscent - mono.actualBoundingBoxDescent) / 2);
+
+  // The signature, tilted up a little, in soft gold, sized to sweep across the initials.
+  ctx.save();
+  ctx.translate(W / 2, H / 2 - m * 0.02);
+  ctx.rotate(-0.07);
+  let sig = m * 0.4;
+  ctx.font = `400 ${sig}px ${script()}`;
+  const maxW = H > W ? W * 0.86 : W * 0.78;
+  const sigW = ctx.measureText(card.name).width;
+  if (sigW > maxW) {
+    sig *= maxW / sigW;
+    ctx.font = `400 ${sig}px ${script()}`;
+  }
+  const s = ctx.measureText(card.name);
+  const g = ctx.createLinearGradient(-s.width / 2, -sig / 2, s.width / 2, sig / 2);
+  g.addColorStop(0, "#c9a45c");
+  g.addColorStop(0.45, "#f0d494");
+  g.addColorStop(1, "#cfa760");
+  ctx.fillStyle = g;
+  ctx.shadowColor = "rgba(0,0,0,0.4)";
+  ctx.shadowBlur = m * 0.012;
+  ctx.shadowOffsetY = m * 0.004;
+  ctx.fillText(card.name, 0, (s.actualBoundingBoxAscent - s.actualBoundingBoxDescent) / 2);
+  ctx.restore();
+}
+
+/** The HelloQR mark (components/Logo.tsx), drawn in `ink` with its blocks cut out in `cut`. */
+function logoMark(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, ink: string, cut: string) {
+  const u = s / 28;
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  ctx.roundRect(x, y, s, s, 7 * u);
+  ctx.fill();
+  ctx.fillStyle = cut;
+  for (const [bx, by, bs, br] of [
+    [7, 7, 5.5, 1.2],
+    [15.5, 7, 5.5, 1.2],
+    [7, 15.5, 5.5, 1.2],
+    [15.5, 15.5, 2.5, 0.6],
+    [18.5, 18.5, 2.5, 0.6],
+  ]) {
+    ctx.beginPath();
+    ctx.roundRect(x + bx * u, y + by * u, bs * u, bs * u, br * u);
+    ctx.fill();
+  }
+}
+
+/** HelloQR's own wordmark font, whatever font the card uses. */
+const brandFont = () => cssVar("--font-jakarta", "sans-serif");
+
+/**
+ * HelloQR-branded back: the logo mark and "HelloQR" wordmark in the middle, the tagline and the site
+ * address under them. Dark style is deep navy with a white logo; light style is off-white with ink.
+ */
+function backHelloQR(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
+  const m = Math.min(W, H);
+  const dark = card.style === "dark";
+  const ink = dark ? "#ffffff" : "#1a1a2e";
+  const bg = dark ? "#14142a" : "#f8f7f4";
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W * 0.5, H * 0.42, 0, W * 0.5, H * 0.42, Math.max(W, H) * 0.7);
+  glow.addColorStop(0, dark ? "rgba(99,102,241,0.22)" : "rgba(26,26,46,0.05)");
+  glow.addColorStop(1, dark ? "rgba(99,102,241,0)" : "rgba(26,26,46,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  // Lockup: mark + wordmark, centred together.
+  // Sized from the card's short side, then shrunk if the lockup would be wider than 72% of the card.
+  let mark = m * 0.24;
+  ctx.font = `800 ${mark * 0.82}px ${brandFont()}`;
+  setSpacing(ctx, -mark * 0.82 * 0.02);
+  const fit = (W * 0.72) / (mark * 1.3 + ctx.measureText("HelloQR").width);
+  if (fit < 1) {
+    mark *= fit;
+  }
+  const gap = mark * 0.3;
+  const wordSize = mark * 0.82;
+  ctx.font = `800 ${wordSize}px ${brandFont()}`;
+  setSpacing(ctx, -wordSize * 0.02);
+  const word = ctx.measureText("HelloQR");
+  const total = mark + gap + word.width;
+  const tagSize = m * 0.05;
+  const urlSize = m * 0.036;
+  const blockH = mark + m * 0.1 + tagSize + m * 0.06 + urlSize;
+  const top = (H - blockH) / 2;
+  const left = (W - total) / 2;
+  logoMark(ctx, left, top, mark, ink, bg);
+  ctx.fillStyle = ink;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText("HelloQR", left + mark + gap, top + mark / 2 + (word.actualBoundingBoxAscent - word.actualBoundingBoxDescent) / 2);
+  setSpacing(ctx, 0);
+
+  ctx.textAlign = "center";
+  const tagBase = top + mark + m * 0.1 + tagSize * 0.75;
+  ctx.font = `500 ${tagSize}px ${sans()}`;
+  ctx.fillStyle = dark ? "rgba(255,255,255,0.78)" : "#3d3d56";
+  ctx.fillText("Your digital business card", W / 2, tagBase);
+  ctx.font = `500 ${urlSize}px ${sans()}`;
+  setSpacing(ctx, urlSize * 0.22);
+  ctx.fillStyle = dark ? "rgba(255,255,255,0.5)" : "#6b6b80";
+  ctx.fillText("HELLOQR.VERCEL.APP", W / 2 + urlSize * 0.11, tagBase + m * 0.06 + urlSize);
+  setSpacing(ctx, 0);
+}
+
+const BACKS: Record<BackStyle, (ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) => void> = {
+  foil: backFoil,
+  signature: backSignature,
+  minimal: backMinimal,
+  seal: backSeal,
+  outline: backOutline,
+  pattern: backPattern,
+  helloqr: backHelloQR,
+};
+
+function renderBack(canvas: HTMLCanvasElement, card: PersonCard, W: number, H: number, style: BackStyle) {
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+  ctx.textBaseline = "alphabetic";
+  (BACKS[style] ?? backFoil)(ctx, card, W, H);
+}
+
+export function renderPocketBack(canvas: HTMLCanvasElement, card: PersonCard, style: BackStyle = "foil") {
+  renderBack(canvas, card, POCKET.width, POCKET.height, style);
+}
+
+export function renderPosterBack(canvas: HTMLCanvasElement, card: PersonCard, style: BackStyle = "foil") {
+  renderBack(canvas, card, POSTER.width, POSTER.height, style);
+}
+
+// ---------- luxe front ----------
+
+interface LuxeTone extends Tone {
+  /** Hairlines, the title and the scan label: gold on dark stock, the accent on ivory. */
+  line: string | CanvasGradient;
+  title: string;
+  /** Tile behind the code; null prints it straight onto the card. */
+  qrTile: string | null;
+}
+
+/** Dark style is charcoal stock with gold; light style is ivory stock with the owner's accent. */
+function luxeTone(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number): LuxeTone {
+  if (card.style === "dark") {
+    return {
+      bg: mix(card.accent, "#07070b", 0.84),
+      ink: "#f3ead7",
+      text: "rgba(243,234,215,0.82)",
+      muted: "rgba(243,234,215,0.6)",
+      faint: "rgba(243,234,215,0.4)",
+      line: foil(ctx, 0, 0, W, H),
+      title: "#dcc283",
+      qrTile: "#f3ead7",
+    };
+  }
+  const deep = mix(card.accent, "#111111", 0.18);
+  return { bg: "#f8f5ee", ink: "#1c1b19", text: "#3a3833", muted: "#6f6a60", faint: "#a29c90", line: deep, title: deep, qrTile: null };
+}
+
+function luxeStock(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number, t: LuxeTone) {
+  const m = Math.min(W, H);
+  ctx.fillStyle = t.bg;
+  ctx.fillRect(0, 0, W, H);
+  if (card.style === "dark") {
+    const lit = ctx.createRadialGradient(W * 0.3, H * 0.3, 0, W * 0.3, H * 0.3, Math.max(W, H) * 0.8);
+    lit.addColorStop(0, hexAlpha(mix(card.accent, "#ffffff", 0.2), 0.18));
+    lit.addColorStop(1, hexAlpha(card.accent, 0));
+    ctx.fillStyle = lit;
+    ctx.fillRect(0, 0, W, H);
+    const vignette = ctx.createRadialGradient(W / 2, H / 2, m * 0.4, W / 2, H / 2, Math.max(W, H) * 0.8);
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(0,0,0,0.45)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+    pinstripes(ctx, W, H, "rgba(255,255,255,0.022)", m * 0.014);
+  } else {
+    const warm = ctx.createRadialGradient(W * 0.35, H * 0.3, 0, W * 0.35, H * 0.3, Math.max(W, H) * 0.85);
+    warm.addColorStop(0, "rgba(255,255,255,0.75)");
+    warm.addColorStop(1, "rgba(222,210,184,0.3)");
+    ctx.fillStyle = warm;
+    ctx.fillRect(0, 0, W, H);
+    pinstripes(ctx, W, H, "rgba(90,70,30,0.03)", m * 0.012);
+  }
+}
+
+/** The code on a cream tile with a hairline border (dark stock) or straight on ivory, label below. */
+function luxeQr(ctx: CanvasRenderingContext2D, card: PersonCard, t: LuxeTone, x: number, y: number, side: number, labelSize: number) {
+  const pad = side * 0.07;
+  if (t.qrTile) {
+    ctx.fillStyle = t.qrTile;
+    ctx.beginPath();
+    ctx.roundRect(x - pad, y - pad, side + pad * 2, side + pad * 2, side * 0.04);
+    ctx.fill();
+  }
+  ctx.strokeStyle = t.line;
+  ctx.lineWidth = Math.max(1.5, side * 0.006);
+  ctx.beginPath();
+  ctx.roundRect(x - pad * 1.6, y - pad * 1.6, side + pad * 3.2, side + pad * 3.2, side * 0.05);
+  ctx.stroke();
+  drawQr(ctx, card.url, x, y, side, {
+    fg: card.style === "dark" ? "#14130f" : "#1c1b19",
+    bg: t.qrTile ?? "rgba(0,0,0,0)",
+    quiet: 1,
+    center: card.photoInQr ? { image: card.photo, initials: card.initials, color: card.accent } : null,
+  });
+  ctx.font = `500 ${labelSize}px ${sans()}`;
+  setSpacing(ctx, labelSize * 0.3);
+  ctx.textAlign = "center";
+  ctx.fillStyle = t.title;
+  ctx.fillText("SCAN TO CONNECT", x + side / 2 + labelSize * 0.15, y + side + pad * 1.6 + labelSize * 2.4);
+  setSpacing(ctx, 0);
+}
+
+/**
+ * Serif name, a short hairline, the headline in spaced small capitals and the roles, aligned on `x`.
+ * Returns the block's height; with `draw` false it only measures.
+ */
+function luxeText(
+  ctx: CanvasRenderingContext2D,
+  card: PersonCard,
+  t: LuxeTone,
+  x: number,
+  top: number,
+  maxW: number,
+  sizes: { name: number; title: number; roles: number },
+  align: CanvasTextAlign,
+  draw: boolean,
+) {
+  ctx.textAlign = align;
+  ctx.textBaseline = "alphabetic";
+  const name = fitOrClip(ctx, card.name, serif(), 600, sizes.name, sizes.name * 0.6, maxW);
+  let y = top + name.size * 0.78;
+  if (draw) {
+    ctx.font = `600 ${name.size}px ${serif()}`;
+    ctx.fillStyle = t.ink;
+    ctx.fillText(name.text, x, y);
+  }
+  y += sizes.name * 0.5;
+  const ruleW = sizes.name * 1.1;
+  const ruleX = align === "center" ? x - ruleW / 2 : x;
+  if (draw) {
+    ctx.fillStyle = t.line;
+    ctx.fillRect(ruleX, y, ruleW, Math.max(2, sizes.name * 0.035));
+  }
+  y += sizes.name * 0.32;
+  const headline = card.headline.trim();
+  if (headline) {
+    // Spaced capitals when they fit; a long headline falls back to normal case rather than being cut.
+    let spacing = sizes.title * 0.2;
+    setSpacing(ctx, spacing);
+    let title = fitOrClip(ctx, headline.toUpperCase(), sans(), 500, sizes.title, sizes.title * 0.75, maxW);
+    if (title.text.endsWith("…")) {
+      spacing = sizes.title * 0.02;
+      setSpacing(ctx, spacing);
+      title = fitOrClip(ctx, headline, sans(), 500, sizes.title * 1.05, sizes.title * 0.7, maxW);
+    }
+    y += title.size * 1.25;
+    if (draw) {
+      ctx.font = `500 ${title.size}px ${sans()}`;
+      ctx.fillStyle = t.title;
+      ctx.fillText(title.text, x + (align === "center" ? spacing / 2 : 0), y);
+    }
+    setSpacing(ctx, 0);
+  }
+  const roles = card.roles.map((r) => r.trim()).filter(Boolean);
+  if (roles.length) {
+    const fitted = roleLines(ctx, roles, sizes.roles, sizes.roles * 0.8, maxW);
+    if (fitted) {
+      y += fitted.size * 0.55;
+      ctx.font = `400 ${fitted.size}px ${sans()}`;
+      for (const line of fitted.lines) {
+        y += fitted.size * 1.45;
+        if (draw) {
+          ctx.fillStyle = t.muted;
+          ctx.font = `400 ${fitted.size}px ${sans()}`;
+          ctx.fillText(line, x, y);
+        }
+      }
+    }
+  }
+  return y - top + sizes.roles * 0.3;
+}
+
+/**
+ * Business card in the manner of a high-end printed card: plenty of space, a serif name over a
+ * hairline, the title in spaced capitals, a vertical hairline, and the code small and framed.
+ */
+export function renderPocketLuxe(canvas: HTMLCanvasElement, card: PersonCard) {
+  const { width: W, height: H } = POCKET;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+  const t = luxeTone(ctx, card, W, H);
+  luxeStock(ctx, card, W, H, t);
+
+  const side = 200;
+  const qx = W - 92 - side;
+  const qy = (H - side) / 2 - 22;
+  luxeQr(ctx, card, t, qx, qy, side, 15);
+
+  const divider = qx - 58;
+  ctx.fillStyle = t.line;
+  ctx.globalAlpha = 0.55;
+  ctx.fillRect(divider, 120, 1.5, H - 240);
+  ctx.globalAlpha = 1;
+
+  const left = 88;
+  const colW = divider - left - 44;
+  const footTop = footerStack(ctx, card, t, left, H - 70, colW, "left", card.linkTypes.length ? 38 : 0, 21);
+  const sizes = { name: 56, title: 22, roles: 23 };
+  const h = luxeText(ctx, card, t, left, 0, colW, sizes, "left", false);
+  const space = footTop - 60;
+  luxeText(ctx, card, t, left, Math.max(70, 70 + (space - 70 - h) / 2), colW, sizes, "left", true);
+}
+
+/** Desk card: a small monogram seal, the name block centred, then the framed code and the details. */
+export function renderPosterLuxe(canvas: HTMLCanvasElement, card: PersonCard) {
+  const { width: W, height: H } = POSTER;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+  const t = luxeTone(ctx, card, W, H);
+  luxeStock(ctx, card, W, H, t);
+
+  // Monogram seal: serif initials in a hairline ring.
+  const ringR = 66;
+  const ringY = 210;
+  ctx.strokeStyle = t.line;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(W / 2, ringY, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.font = `600 ${ringR * 0.78}px ${serif()}`;
+  ctx.textAlign = "center";
+  const mono = ctx.measureText(card.initials || "?");
+  ctx.fillStyle = t.title;
+  ctx.fillText(card.initials || "?", W / 2, ringY + (mono.actualBoundingBoxAscent - mono.actualBoundingBoxDescent) / 2);
+
+  const sizes = { name: 96, title: 34, roles: 36 };
+  luxeText(ctx, card, t, W / 2, ringY + ringR + 90, W - 240, sizes, "center", true);
+
+  const side = 400;
+  const qy = 860;
+  luxeQr(ctx, card, t, (W - side) / 2, qy, side, 24);
+  footerStack(ctx, card, t, W / 2, H - 120, W - 240, "center", card.linkTypes.length ? 56 : 0, 30);
 }
 
 /** Just the code, 1024 px square, for slides, stickers and your own designs. */
@@ -1500,6 +2269,7 @@ export function loadImage(src: string): Promise<HTMLImageElement | null> {
   });
 }
 
+/** Saves the canvas as a PNG that records PRINT_DPI, so print software opens it at its real size. */
 export function downloadCanvas(canvas: HTMLCanvasElement, filename: string): Promise<void> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -1507,8 +2277,13 @@ export function downloadCanvas(canvas: HTMLCanvasElement, filename: string): Pro
         reject(new Error("Couldn't create the image."));
         return;
       }
-      downloadBlob(blob, filename);
-      resolve();
+      void blob
+        .arrayBuffer()
+        .then((buf) => {
+          downloadBlob(new Blob([new Uint8Array(setPngDpi(new Uint8Array(buf), PRINT_DPI))], { type: "image/png" }), filename);
+          resolve();
+        })
+        .catch(reject);
     }, "image/png");
   });
 }

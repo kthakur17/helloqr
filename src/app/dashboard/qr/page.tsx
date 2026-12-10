@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { initials } from "@/components/Avatar";
 import { useAccount } from "@/components/dashboard/DashboardShell";
 import {
+  BACK_STYLES,
+  type BackStyle,
   type CardStyle,
   downloadBlob,
   downloadCanvas,
@@ -13,11 +15,15 @@ import {
   type PersonCard,
   type PhotoPosition,
   type PhotoSize,
+  POCKET_PRINT,
   renderPocketAurora,
+  renderPocketBack,
   renderPocketBento,
   renderPocketBold,
   renderPocketCard,
   renderPocketCover,
+  renderPocketLuxe,
+  renderPocketPrint,
   renderPocketFrame,
   renderPocketMono,
   renderPocketSplit,
@@ -25,9 +31,11 @@ import {
   renderPocketTicket,
   renderPoster,
   renderPosterAurora,
+  renderPosterBack,
   renderPosterBento,
   renderPosterBold,
   renderPosterCover,
+  renderPosterLuxe,
   renderPosterFrame,
   renderPosterMono,
   renderPosterSplit,
@@ -35,16 +43,19 @@ import {
   renderPosterTicket,
   renderQrOnly,
   setCardFont,
+  setCardScript,
+  setCardSerif,
 } from "@/lib/cards";
-import { CARD_FONT_KEYS, CARD_FONTS, type CardFontKey, cardFontVariables } from "@/lib/cardFonts";
+import { CARD_FONT_KEYS, CARD_FONTS, type CardFontKey, cardFontVariables, SCRIPT_FONT } from "@/lib/cardFonts";
 import { hrefFor } from "@/lib/links";
 import { qrSvg } from "@/lib/qr";
 import { ACCENT_HEX } from "@/lib/types";
 
 type Design = "pocket" | "poster" | "qr";
-type Layout = "split" | "aurora" | "mono" | "cover" | "bold" | "frame" | "ticket" | "spotlight" | "bento" | "classic";
+type Layout = "luxe" | "split" | "aurora" | "mono" | "cover" | "bold" | "frame" | "ticket" | "spotlight" | "bento" | "classic";
 
 const LAYOUTS: { id: Layout; name: string }[] = [
+  { id: "luxe", name: "Luxe" },
   { id: "split", name: "Split" },
   { id: "aurora", name: "Aurora" },
   { id: "mono", name: "Mono" },
@@ -58,6 +69,7 @@ const LAYOUTS: { id: Layout; name: string }[] = [
 ];
 
 const RENDERERS: Record<Layout, { pocket: (c: HTMLCanvasElement, card: PersonCard) => void; poster: (c: HTMLCanvasElement, card: PersonCard) => void }> = {
+  luxe: { pocket: renderPocketLuxe, poster: renderPosterLuxe },
   split: { pocket: renderPocketSplit, poster: renderPosterSplit },
   aurora: { pocket: renderPocketAurora, poster: renderPosterAurora },
   mono: { pocket: renderPocketMono, poster: renderPosterMono },
@@ -71,7 +83,12 @@ const RENDERERS: Record<Layout, { pocket: (c: HTMLCanvasElement, card: PersonCar
 };
 
 const DESIGNS: { id: Design; name: string; size: string; tip: string }[] = [
-  { id: "pocket", name: "Business card", size: "3.5 × 2 in", tip: "Print at 100% on card stock, or send to any business-card printer." },
+  {
+    id: "pocket",
+    name: "Business card",
+    size: "90 × 60 mm",
+    tip: "A 90 × 60 mm, 300 dpi print file: the background runs to the edges and everything that matters stays inside the central 80 × 50 mm (the dashed line in the preview).",
+  },
   { id: "poster", name: "Desk card", size: "A6 · 105 × 148 mm", tip: "For a desk stand, a lanyard pouch, a booth or the back of a laptop." },
   { id: "qr", name: "QR only", size: "1024 px", tip: "For slides, stickers and your own designs. SVG stays sharp at any size." },
 ];
@@ -90,11 +107,12 @@ interface Options {
   showContact: boolean;
   showLink: boolean;
   font: CardFontKey;
+  back: BackStyle;
 }
 
 const DEFAULTS: Options = {
   design: "pocket",
-  layout: "split",
+  layout: "luxe",
   bentoPhoto: true,
   style: "light",
   photoInQr: false,
@@ -106,6 +124,7 @@ const DEFAULTS: Options = {
   showContact: true,
   showLink: false,
   font: "jakarta",
+  back: "foil",
 };
 
 function Segmented<T extends string>({
@@ -153,6 +172,24 @@ function Toggle({ label, hint, checked, onChange, disabled }: { label: string; h
   );
 }
 
+// The back side's monogram is always set in the Classic (Playfair Display) serif.
+setCardSerif(CARD_FONTS.playfair.heading);
+setCardScript(SCRIPT_FONT);
+
+/** On-screen only: the business card's 80 × 50 mm content zone inside the 90 × 60 mm print file. */
+function SafeArea() {
+  const x = (POCKET_PRINT.safeMm / POCKET_PRINT.widthMm) * 100;
+  const y = (POCKET_PRINT.safeMm / POCKET_PRINT.heightMm) * 100;
+  return (
+    <span
+      aria-hidden="true"
+      title="Keep everything important inside this line"
+      className="pointer-events-none absolute rounded-sm border border-dashed border-rose-500/80"
+      style={{ left: `${x}%`, right: `${x}%`, top: `${y}%`, bottom: `${y}%` }}
+    />
+  );
+}
+
 export default function QrStudioPage() {
   const { username, profile } = useAccount();
   // v2: the default layout changed, so earlier saved choices start fresh.
@@ -171,7 +208,9 @@ export default function QrStudioPage() {
   // Bumped when a font finishes loading, so the canvases redraw with it.
   const [, setFontTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const backRef = useRef<HTMLCanvasElement>(null);
   const thumbRefs = useRef<(HTMLCanvasElement | null)[]>([]);
+  const backThumbRefs = useRef<(HTMLCanvasElement | null)[]>([]);
 
   const set = <K extends keyof Options>(key: K, value: Options[K]) => setOpts((o) => ({ ...o, [key]: value }));
 
@@ -216,6 +255,8 @@ export default function QrStudioPage() {
   }, [fontKey]);
 
   const classic = opts.layout === "classic";
+  const luxe = opts.layout === "luxe";
+  const backStyle: BackStyle = BACK_STYLES.some((b) => b.id === opts.back) ? opts.back : "foil";
   const position: PhotoPosition = !classic ? (opts.bentoPhoto ? "above" : "none") : opts.design === "poster" ? opts.posterPosition : opts.pocketPosition;
   const card: PersonCard = {
     name: profile.displayName,
@@ -247,23 +288,38 @@ export default function QrStudioPage() {
       return;
     }
     const kind = opts.design;
-    RENDERERS[opts.layout][kind](canvas, card);
+    // Business cards go into the 90 × 60 mm print file; the desk card is drawn as it is.
+    const front = (target: HTMLCanvasElement, layout: Layout) =>
+      kind === "pocket" ? renderPocketPrint(target, (c) => RENDERERS[layout].pocket(c, card)) : RENDERERS[layout].poster(target, card);
+    const back = (target: HTMLCanvasElement, style: BackStyle) =>
+      kind === "pocket" ? renderPocketPrint(target, (c) => renderPocketBack(c, card, style)) : renderPosterBack(target, card, style);
+    front(canvas, opts.layout);
+    if (backRef.current) {
+      back(backRef.current, backStyle);
+    }
+    BACK_STYLES.forEach((b, i) => {
+      const thumb = backThumbRefs.current[i];
+      if (thumb) {
+        back(thumb, b.id);
+      }
+    });
     // Each thumbnail is the real design at full size, scaled down by CSS.
     LAYOUTS.forEach((layout, i) => {
       const thumb = thumbRefs.current[i];
       if (thumb) {
-        RENDERERS[layout.id][kind](thumb, card);
+        front(thumb, layout.id);
       }
     });
   });
 
-  async function downloadPng() {
-    if (!canvasRef.current) {
+  async function downloadPng(side: "front" | "back" = "front") {
+    const canvas = side === "back" ? backRef.current : canvasRef.current;
+    if (!canvas) {
       return;
     }
     setBusy(true);
     try {
-      await downloadCanvas(canvasRef.current, `helloqr-${username}-${opts.design}.png`);
+      await downloadCanvas(canvas, `helloqr-${username}-${opts.design}${side === "back" ? "-back" : ""}.png`);
     } finally {
       setBusy(false);
     }
@@ -345,7 +401,9 @@ export default function QrStudioPage() {
                 </div>
               </fieldset>
 
-              {!classic ? (
+              {luxe ? (
+                <p className="text-xs text-muted">Luxe keeps the card clean: no photo, just your name, title and code.</p>
+              ) : !classic ? (
                 <Segmented
                   label="Photo"
                   value={opts.bentoPhoto ? "show" : "hide"}
@@ -382,7 +440,7 @@ export default function QrStudioPage() {
               <Segmented
                 label="Photo size"
                 value={opts.photoSize}
-                disabled={position === "none"}
+                disabled={position === "none" || luxe}
                 options={[
                   { id: "s", text: "Small" },
                   { id: "m", text: "Medium" },
@@ -408,7 +466,7 @@ export default function QrStudioPage() {
                 />
                 <Toggle
                   label="Show my link"
-                  hint="Prints your HelloQR address instead of the HelloQR logo, for people who'd rather type it."
+                  hint="Prints your card's web address, for people who'd rather type it."
                   checked={opts.showLink}
                   onChange={(v) => set("showLink", v)}
                 />
@@ -427,9 +485,14 @@ export default function QrStudioPage() {
           />
 
           <div className="space-y-2 border-t border-line-soft pt-5">
-            <button type="button" className="btn btn-primary w-full" onClick={downloadPng} disabled={!ready || busy}>
-              {busy ? "Preparing…" : "Download PNG"}
+            <button type="button" className="btn btn-primary w-full" onClick={() => downloadPng("front")} disabled={!ready || busy}>
+              {busy ? "Preparing…" : isCard ? "Download front" : "Download PNG"}
             </button>
+            {isCard && (
+              <button type="button" className="btn btn-ghost w-full" onClick={() => downloadPng("back")} disabled={!ready || busy}>
+                Download back
+              </button>
+            )}
             {opts.design === "qr" && (
               <button type="button" className="btn btn-ghost w-full" onClick={downloadSvg}>
                 Download SVG
@@ -443,7 +506,7 @@ export default function QrStudioPage() {
           {opts.design !== "qr" && (
             <div>
               <p className="label">Card design</p>
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Card design">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6" role="radiogroup" aria-label="Card design">
                 {LAYOUTS.map((layout, i) => (
                   <button
                     key={layout.id}
@@ -470,14 +533,66 @@ export default function QrStudioPage() {
               </div>
             </div>
           )}
+          {opts.design !== "qr" && (
+            <div>
+              <p className="label">Back design</p>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup" aria-label="Back design">
+                {BACK_STYLES.map((back, i) => (
+                  <button
+                    key={back.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={backStyle === back.id}
+                    onClick={() => set("back", back.id)}
+                    className={`group rounded-xl p-1.5 text-center transition ${
+                      backStyle === back.id ? "bg-surface shadow-[var(--tile-shadow)] ring-2 ring-ink" : "hover:bg-surface"
+                    }`}
+                  >
+                    <canvas
+                      ref={(el) => {
+                        backThumbRefs.current[i] = el;
+                      }}
+                      className={`mx-auto h-auto w-full rounded-md ring-1 ring-line ${opts.design === "poster" ? "max-w-[4.5rem]" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span className={`mt-1.5 block text-xs font-semibold ${backStyle === back.id ? "text-ink" : "text-muted group-hover:text-ink"}`}>
+                      {back.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="grid min-h-80 place-items-center rounded-2xl border border-line bg-surface-2 p-4 sm:p-8">
             {!ready && <div className="skeleton aspect-[7/4] w-full max-w-xl" />}
-            <canvas
-              ref={canvasRef}
-              className={`h-auto max-h-[60dvh] w-auto max-w-full rounded-xl shadow-lg ring-1 ring-line ${ready ? "" : "hidden"}`}
-              aria-label={`${current.name} preview`}
-              role="img"
-            />
+            <div className={`grid w-full place-items-center gap-5 ${isCard && opts.design === "poster" ? "sm:grid-cols-2" : ""} ${ready ? "" : "hidden"}`}>
+              <figure className="grid place-items-center">
+                <div className="relative max-w-full">
+                  <canvas
+                    ref={canvasRef}
+                    className="block h-auto max-h-[60dvh] w-auto max-w-full rounded-xl shadow-lg ring-1 ring-line"
+                    aria-label={`${current.name} preview${isCard ? ", front" : ""}`}
+                    role="img"
+                  />
+                  {opts.design === "pocket" && <SafeArea />}
+                </div>
+                {isCard && <figcaption className="mt-2 text-xs font-semibold text-muted">Front</figcaption>}
+              </figure>
+              {isCard && (
+                <figure className="grid place-items-center">
+                  <div className="relative max-w-full">
+                    <canvas
+                      ref={backRef}
+                      className="block h-auto max-h-[60dvh] w-auto max-w-full rounded-xl shadow-lg ring-1 ring-line"
+                      aria-label={`${current.name} preview, back`}
+                      role="img"
+                    />
+                    {opts.design === "pocket" && <SafeArea />}
+                  </div>
+                  <figcaption className="mt-2 text-xs font-semibold text-muted">Back</figcaption>
+                </figure>
+              )}
+            </div>
           </div>
         </div>
       </div>

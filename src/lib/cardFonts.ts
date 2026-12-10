@@ -1,6 +1,6 @@
 // Font styles for printed cards. Loaded only on the QR page (preload: false), so the rest of
 // the site keeps its own two fonts.
-import { DM_Sans, DM_Serif_Display, Inter, Montserrat, Outfit, Playfair_Display, Plus_Jakarta_Sans, Poppins, Space_Grotesk } from "next/font/google";
+import { DM_Sans, DM_Serif_Display, Inter, Montserrat, Mrs_Saint_Delafield, Outfit, Playfair_Display, Plus_Jakarta_Sans, Poppins, Space_Grotesk } from "next/font/google";
 
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["700", "800"], preload: false, variable: "--cf-jakarta" });
 const inter = Inter({ subsets: ["latin"], preload: false, variable: "--cf-inter" });
@@ -8,9 +8,13 @@ const poppins = Poppins({ subsets: ["latin"], weight: ["400", "500", "700"], pre
 const montserrat = Montserrat({ subsets: ["latin"], preload: false, variable: "--cf-montserrat" });
 const space = Space_Grotesk({ subsets: ["latin"], preload: false, variable: "--cf-space" });
 const outfit = Outfit({ subsets: ["latin"], preload: false, variable: "--cf-outfit" });
-const playfair = Playfair_Display({ subsets: ["latin"], preload: false, variable: "--cf-playfair" });
+const playfair = Playfair_Display({ subsets: ["latin"], style: ["normal", "italic"], preload: false, variable: "--cf-playfair" });
 const dmSerif = DM_Serif_Display({ subsets: ["latin"], weight: "400", preload: false, variable: "--cf-dmserif" });
 const dmSans = DM_Sans({ subsets: ["latin"], preload: false, variable: "--cf-dmsans" });
+const delafield = Mrs_Saint_Delafield({ subsets: ["latin"], weight: "400", preload: false, variable: "--cf-delafield" });
+
+/** Signature script for the Signature back. */
+export const SCRIPT_FONT = delafield.style.fontFamily;
 
 export interface CardFont {
   label: string;
@@ -36,4 +40,4 @@ export type CardFontKey = keyof typeof CARD_FONTS;
 export const CARD_FONT_KEYS = Object.keys(CARD_FONTS) as CardFontKey[];
 
 /** Putting these classes on the page is what registers the @font-face rules. */
-export const cardFontVariables = [jakarta, inter, poppins, montserrat, space, outfit, playfair, dmSerif, dmSans].map((f) => f.variable).join(" ");
+export const cardFontVariables = [jakarta, inter, poppins, montserrat, space, outfit, playfair, dmSerif, dmSans, delafield].map((f) => f.variable).join(" ");
