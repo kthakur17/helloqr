@@ -1947,21 +1947,21 @@ function logoMark(ctx: CanvasRenderingContext2D, x: number, y: number, s: number
 const brandFont = () => cssVar("--font-jakarta", "sans-serif");
 
 /**
- * HelloQR-branded back: the logo mark and "HelloQR" wordmark in the middle, the tagline and the site
- * address under them. Dark style is deep navy with a white logo; light style is off-white with ink.
+ * HelloQR-branded back: the logo mark and "HelloQR" wordmark in white on the card's accent colour,
+ * the tagline under them. Light style uses the accent as it is; dark style a deeper shade of it.
  */
 function backHelloQR(ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) {
   const m = Math.min(W, H);
   const dark = card.style === "dark";
-  const ink = dark ? "#ffffff" : "#1a1a2e";
-  const bg = dark ? "#14142a" : "#f8f7f4";
-  ctx.fillStyle = bg;
+  const ink = "#ffffff";
+  const from = dark ? mix(card.accent, "#07070d", 0.45) : card.accent;
+  const to = mix(card.accent, "#07070d", dark ? 0.75 : 0.45);
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, from);
+  g.addColorStop(1, to);
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
-  const glow = ctx.createRadialGradient(W * 0.5, H * 0.42, 0, W * 0.5, H * 0.42, Math.max(W, H) * 0.7);
-  glow.addColorStop(0, dark ? "rgba(99,102,241,0.22)" : "rgba(26,26,46,0.05)");
-  glow.addColorStop(1, dark ? "rgba(99,102,241,0)" : "rgba(26,26,46,0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
+  sheen(ctx, 0, 0, W, H, W * 0.2, 0, Math.max(W, H) * 0.8, 0.16);
 
   // Lockup: mark + wordmark, centred together.
   // Sized from the card's short side, then shrunk if the lockup would be wider than 72% of the card.
@@ -1979,11 +1979,17 @@ function backHelloQR(ctx: CanvasRenderingContext2D, card: PersonCard, W: number,
   const word = ctx.measureText("HelloQR");
   const total = mark + gap + word.width;
   const tagSize = m * 0.05;
-  const urlSize = m * 0.036;
-  const blockH = mark + m * 0.1 + tagSize + m * 0.06 + urlSize;
+  const blockH = mark + m * 0.1 + tagSize;
   const top = (H - blockH) / 2;
   const left = (W - total) / 2;
-  logoMark(ctx, left, top, mark, ink, bg);
+  // The mark is drawn off-screen with its blocks punched out, so the gradient shows through them.
+  const off = document.createElement("canvas");
+  off.width = off.height = Math.ceil(mark);
+  const octx = off.getContext("2d")!;
+  logoMark(octx, 0, 0, mark, ink, "#000");
+  octx.globalCompositeOperation = "destination-out";
+  logoMark(octx, 0, 0, mark, "rgba(0,0,0,0)", "#000");
+  ctx.drawImage(off, left, top);
   ctx.fillStyle = ink;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -1993,13 +1999,8 @@ function backHelloQR(ctx: CanvasRenderingContext2D, card: PersonCard, W: number,
   ctx.textAlign = "center";
   const tagBase = top + mark + m * 0.1 + tagSize * 0.75;
   ctx.font = `500 ${tagSize}px ${sans()}`;
-  ctx.fillStyle = dark ? "rgba(255,255,255,0.78)" : "#3d3d56";
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
   ctx.fillText("Your digital business card", W / 2, tagBase);
-  ctx.font = `500 ${urlSize}px ${sans()}`;
-  setSpacing(ctx, urlSize * 0.22);
-  ctx.fillStyle = dark ? "rgba(255,255,255,0.5)" : "#6b6b80";
-  ctx.fillText("HELLOQR.VERCEL.APP", W / 2 + urlSize * 0.11, tagBase + m * 0.06 + urlSize);
-  setSpacing(ctx, 0);
 }
 
 const BACKS: Record<BackStyle, (ctx: CanvasRenderingContext2D, card: PersonCard, W: number, H: number) => void> = {
