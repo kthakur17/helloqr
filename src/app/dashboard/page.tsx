@@ -87,7 +87,7 @@ export default function OverviewPage() {
         </p>
       )}
 
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         <section className="panel flex flex-col gap-6 p-6 md:col-span-2 lg:row-span-2 sm:p-7">
           <div>
             <p className="eyebrow">Your link</p>
@@ -152,7 +152,7 @@ export default function OverviewPage() {
         <div className="grid gap-4 md:col-span-2 md:grid-cols-2 lg:col-span-1 lg:grid-cols-1">
           <Link
             href="/dashboard/show"
-            className="tile-hover group flex min-h-40 flex-col justify-between rounded-[1.25rem] p-6 text-white"
+            className="tile-hover group flex min-h-32 flex-col justify-between rounded-[1.25rem] p-6 text-white"
             style={{ background: ACCENT_HEX[profile.accent] ?? ACCENT_HEX.blue }}
           >
             <span className="flex items-start justify-between">
@@ -164,7 +164,7 @@ export default function OverviewPage() {
 
           <Link
             href={met === 0 && shared ? "/dashboard/connections?tab=shared" : "/dashboard/connections"}
-            className="tile-hover group flex min-h-40 flex-col justify-between rounded-[1.25rem] bg-matcha/45 p-6 text-ink"
+            className="tile-hover group flex min-h-32 flex-col justify-between rounded-[1.25rem] bg-matcha/45 p-6 text-ink"
           >
             <span className="flex items-start justify-between">
               <span className="text-[0.8rem] font-medium tracking-[0.03em] uppercase opacity-70">People I&apos;ve met</span>
