@@ -5,7 +5,7 @@ import { Avatar, safeCoverSrc } from "@/components/Avatar";
 import { BrandChip } from "@/components/BrandIcon";
 import { useAccount } from "@/components/dashboard/DashboardShell";
 import { ProfileView } from "@/components/profile/ProfileView";
-import { saveProfile } from "@/lib/data";
+import { getMyContact, saveProfileAndContact } from "@/lib/data";
 import { PhotoCropper } from "@/components/dashboard/PhotoCropper";
 import { type Crop, coverFromCrop, photosFromCrop, photosFromUrl, sourceFromFile, sourceFromUrl } from "@/lib/image";
 import { LINK_SPECS, LINK_TYPE_ORDER, newLinkId, normalizeLinkValue } from "@/lib/links";
@@ -19,6 +19,8 @@ const EMAIL_RE = /^[^\s@<>()"',;]+@[^\s@<>()"',;]+\.[^\s@<>()"',;]{2,}$/;
 export default function ProfileEditorPage() {
   const { username, profile, user, setProfile } = useAccount();
   const [draft, setDraft] = useState<Profile>(profile);
+  // In approval mode the email and phone live in a private document; saving before it loads would erase them.
+  const [contactReady, setContactReady] = useState(profile.contactMode !== "approval");
   // Flag saved links that no longer pass the checks (e.g. a WhatsApp number saved without a country code).
   const [linkErrors, setLinkErrors] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -60,6 +62,19 @@ export default function ProfileEditorPage() {
     setDraft((d) => ({ ...d, [key]: value }));
     setStatus({ kind: "idle" });
   };
+
+  useEffect(() => {
+    if (profile.contactMode !== "approval") {
+      return;
+    }
+    getMyContact(username)
+      .then((c) => {
+        setDraft((d) => ({ ...d, contactEmail: d.contactEmail || c.email, contactPhone: d.contactPhone || c.phone }));
+        setContactReady(true);
+      })
+      .catch(() => setStatus({ kind: "error", message: "Couldn't load your private contact details. Reload before saving." }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once for this card
+  }, [username]);
 
   const setLinks = (fn: (links: LinkItem[]) => LinkItem[]) => set("links", fn(draft.links));
 
@@ -222,15 +237,18 @@ export default function ProfileEditorPage() {
 
   async function save() {
     const { profile: clean, problems } = validate();
+    if (!contactReady) {
+      setStatus({ kind: "error", message: "Your private contact details are still loading. Try again in a moment." });
+      return;
+    }
     if (problems.length) {
       setStatus({ kind: "error", message: problems.join(" ") });
       return;
     }
     setStatus({ kind: "saving" });
     try {
-      const saved = { ...clean, updatedAt: Date.now() };
-      await saveProfile(username, saved);
-      setDraft(saved);
+      const saved = await saveProfileAndContact(username, clean);
+      setDraft({ ...saved, contactEmail: clean.contactEmail, contactPhone: clean.contactPhone });
       setProfile(saved);
       setStatus({ kind: "saved" });
     } catch {
@@ -488,8 +506,44 @@ export default function ProfileEditorPage() {
 
         <Section
           title="Contact card"
-          subtitle="Goes into the “Save contact” file so people can add you to their phone. Leave blank to keep private. Anything you enter here is public."
+          subtitle={
+            draft.contactMode === "approval"
+              ? "Kept private. Only people you approve can see your email and phone."
+              : "Goes into the “Save contact” file so people can add you to their phone. Leave blank to keep private. Anything you enter here is public."
+          }
         >
+          <fieldset className="grid gap-2 sm:grid-cols-2">
+            <legend className="sr-only">Who can see your email and phone</legend>
+            {(
+              [
+                ["public", "Show to everyone", "Anyone with your card can save your email and phone."],
+                ["approval", "Approve each person", "People ask from your card. You approve or decline each one, and can take it back later."],
+              ] as const
+            ).map(([mode, title, hint]) => (
+              <label
+                key={mode}
+                className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${(draft.contactMode ?? "public") === mode ? "border-ink" : "border-line"}`}
+              >
+                <input
+                  type="radio"
+                  name="contactMode"
+                  className="mt-0.5 size-4 accent-ink"
+                  checked={(draft.contactMode ?? "public") === mode}
+                  onChange={() => set("contactMode", mode)}
+                />
+                <span>
+                  <span className="block text-sm font-medium text-ink">{title}</span>
+                  <span className="block text-xs text-muted">{hint}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          {draft.contactMode === "approval" && (
+            <p className="rounded-xl bg-surface-2 p-3 text-xs text-muted">
+              Email and WhatsApp links you add under Links stay public, and so does anything already printed on a card. Printed cards leave out
+              the email and phone in this mode. Requests appear under Connections → Contact requests.
+            </p>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="p-email" label="Email">
               <input

@@ -32,7 +32,14 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>What you put on your card:</strong> name, headline, roles, bio, photo, cover image, links, and, only if you add them, an email
-            address and phone number. <strong>Your card is public</strong> to anyone who has your link or scans your QR code.
+            address and phone number. <strong>Your card is public</strong> to anyone who has your link or scans your QR code. If you choose
+            &ldquo;Approve each person&rdquo;, your email and phone are kept in a private record instead, and only you and the people
+            you approve can read it.
+          </li>
+          <li>
+            <strong>Contact requests:</strong> when you ask someone for their email and phone, they receive your name, your HelloQR link if you
+            have one, and your message. Only that person can see the request, and it stays until they or you remove it. If they decline,
+            the record stays so the same person can&apos;t keep asking.
           </li>
           <li>
             <strong>Card stats:</strong> counts of views, QR scans, contact downloads, saves and link taps. These are only numbers; we
@@ -40,7 +47,8 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>People you save:</strong> their name, headline and small photo as shown on their card, where you met, and your
-            note. Only you can see this list.
+            note. Only you can see this list. HelloQR also reads each saved person&apos;s card when you open the list, so you see their
+            current details.
           </li>
           <li>
             <strong>Details you share with a card owner:</strong> if you use &ldquo;Share your details&rdquo; on someone&apos;s card,
@@ -55,7 +63,9 @@ export default function PrivacyPage() {
             <strong>Technical data:</strong> our hosting providers process IP addresses and request logs to run the service and keep
             it secure; to stop spam, the &ldquo;Share your details&rdquo; form briefly keeps a count of submissions per IP address in
             memory, which is never stored. Your browser stores your QR-page settings, a short-lived note so one visit isn&apos;t
-            counted twice, and a copy of your own QR details so &ldquo;Show my QR&rdquo; works without a connection.
+            counted twice, a copy of your own QR details so &ldquo;Show my QR&rdquo; works without a connection, and a list of the
+            cards you opened on that device (name, headline, photo) so you can find someone again later. That list never leaves
+            your browser, and you can clear it under Connections &rarr; Recently opened.
           </li>
         </ul>
         <p>

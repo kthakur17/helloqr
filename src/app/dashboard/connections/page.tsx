@@ -3,55 +3,139 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Avatar } from "@/components/Avatar";
+import { ContactRequestsPanel } from "@/components/dashboard/ContactRequestsPanel";
+import { SavedCard } from "@/components/dashboard/SavedCard";
 import { useAccount } from "@/components/dashboard/DashboardShell";
 import { downloadBlob } from "@/lib/cards";
 import { toCsv } from "@/lib/csv";
-import { deleteLead, listConnections, listLeads, removeConnection } from "@/lib/data";
+import { deleteLead, getProfile, listConnections, listContactRequests, listLeads, removeConnection, saveConnection } from "@/lib/data";
 import { hrefFor } from "@/lib/links";
-import type { Connection, Lead } from "@/lib/types";
+import { readRecent, writeRecent, type RecentCard } from "@/lib/recent";
+import { track } from "@/lib/track";
+import type { Connection, Lead, Profile } from "@/lib/types";
 import { buildLeadVCard } from "@/lib/vcard";
 
 type Saved = Connection & { username: string };
 type Shared = Lead & { id: string };
-type Tab = "saved" | "shared";
+type Tab = "saved" | "shared" | "recent" | "requests";
 
 const fmtDate = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
 export default function ConnectionsPage() {
-  const { user, username } = useAccount();
-  const [tab, setTab] = useState<Tab>(() =>
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "shared" ? "shared" : "saved",
-  );
+  const { user, username, profile } = useAccount();
+  const [tab, setTab] = useState<Tab>(() => {
+    const wanted = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null;
+    return wanted === "shared" || wanted === "recent" || wanted === "requests" ? wanted : "saved";
+  });
   const [saved, setSaved] = useState<Saved[] | null>(null);
   const [shared, setShared] = useState<Shared[] | null>(null);
+  const [recent, setRecent] = useState<RecentCard[] | null>(null);
+  // Each saved person's card as it is now; null = deleted, missing = not loaded yet.
+  const [live, setLive] = useState<Record<string, Profile | null>>({});
+  const [pending, setPending] = useState<number | undefined>(undefined);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [metAt, setMetAt] = useState("");
+  const [pickedNote, setPickedNote] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    void Promise.resolve().then(() => setRecent(readRecent()));
+  }, []);
 
   useEffect(() => {
     listConnections(user.uid)
       .then(setSaved)
       .catch(() => setError("Couldn't load your connections."));
+    listContactRequests(username)
+      .then((r) => setPending(r.filter((x) => x.status === "pending").length))
+      .catch(() => setPending(undefined));
     listLeads(username)
       .then(setShared)
       .catch(() => setError("Couldn't load the details people shared with you."));
   }, [user.uid, username]);
 
+  useEffect(() => {
+    if (!saved) {
+      return;
+    }
+    let active = true;
+    Promise.all(saved.map((r) => getProfile(r.username).catch(() => undefined))).then((cards) => {
+      if (!active) {
+        return;
+      }
+      const next: Record<string, Profile | null> = {};
+      cards.forEach((card, i) => {
+        if (card !== undefined) {
+          next[saved[i].username] = card;
+        }
+      });
+      setLive(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [saved]);
+
   const q = search.trim().toLowerCase();
   const savedRows = useMemo(
-    () => (saved ?? []).filter((r) => !q || `${r.displayName} ${r.headline} ${r.username} ${r.note}`.toLowerCase().includes(q)),
-    [saved, q],
+    () => (saved ?? []).filter((r) => !q || `${live[r.username]?.displayName ?? r.displayName} ${live[r.username]?.headline ?? r.headline} ${r.username} ${r.eventName} ${r.note}`.toLowerCase().includes(q)),
+    [saved, q, live],
   );
   const sharedRows = useMemo(
     () => (shared ?? []).filter((r) => !q || `${r.name} ${r.company} ${r.email} ${r.phone} ${r.note}`.toLowerCase().includes(q)),
     [shared, q],
   );
 
+  const savedNames = useMemo(() => new Set((saved ?? []).map((r) => r.username)), [saved]);
+  const recentAll = useMemo(() => (recent ?? []).filter((r) => r.username !== username && !savedNames.has(r.username)), [recent, username, savedNames]);
+  const recentRows = useMemo(
+    () => recentAll.filter((r) => !q || `${r.displayName} ${r.headline} ${r.username}`.toLowerCase().includes(q)),
+    [recentAll, q],
+  );
+
+  function pick(card: RecentCard | null) {
+    setPicked(card?.username ?? null);
+    setMetAt("");
+    setPickedNote("");
+  }
+
+  function dropRecent(usernames: string[]) {
+    const next = (recent ?? []).filter((r) => !usernames.includes(r.username));
+    writeRecent(next);
+    setRecent(next);
+  }
+
+  async function saveRecent(card: RecentCard) {
+    setBusy(true);
+    try {
+      await saveConnection(user.uid, card.username, {
+        displayName: card.displayName,
+        headline: card.headline,
+        thumb: card.thumb,
+        eventId: "",
+        eventName: metAt.trim().slice(0, 80),
+        note: pickedNote.trim().slice(0, 300),
+      });
+      track(card.username, "saves");
+      const fresh = await listConnections(user.uid);
+      setSaved(fresh);
+      dropRecent([card.username]);
+      pick(null);
+    } catch {
+      setError("Couldn't save that connection.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function exportCsv() {
     const origin = window.location.origin;
     if (tab === "saved") {
       const data = [
         ["Name", "Headline", "Card", "Met at", "Note", "Saved on"],
-        ...savedRows.map((r) => [r.displayName, r.headline, `${origin}/${r.username}`, r.eventName, r.note, fmtDate(r.savedAt)]),
+        ...savedRows.map((r) => [live[r.username]?.displayName ?? r.displayName, live[r.username]?.headline ?? r.headline, `${origin}/${r.username}`, r.eventName, r.note, fmtDate(r.savedAt)]),
       ];
       downloadBlob(new Blob([toCsv(data)], { type: "text/csv;charset=utf-8" }), "helloqr-connections.csv");
     } else {
@@ -87,8 +171,8 @@ export default function ConnectionsPage() {
     }
   }
 
-  const rows = tab === "saved" ? savedRows : sharedRows;
-  const loading = tab === "saved" ? saved === null : shared === null;
+  const rows = tab === "saved" ? savedRows : tab === "shared" ? sharedRows : recentRows;
+  const loading = tab === "saved" ? saved === null : tab === "shared" ? shared === null : recent === null;
 
   return (
     <div className="space-y-6">
@@ -97,7 +181,7 @@ export default function ConnectionsPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Connections</h1>
           <p className="mt-1 text-muted">Only you can see these lists.</p>
         </div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={exportCsv} disabled={!rows.length}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={exportCsv} disabled={!rows.length || tab === "recent" || tab === "requests"}>
           Export CSV
         </button>
       </div>
@@ -107,6 +191,8 @@ export default function ConnectionsPage() {
           [
             ["saved", "Saved by you", saved?.length],
             ["shared", "Shared with you", shared?.length],
+            ["recent", "Recently opened", recent ? recentAll.length : undefined],
+            ["requests", "Contact requests", pending],
           ] as const
         ).map(([id, label, count]) => (
           <button
@@ -123,16 +209,18 @@ export default function ConnectionsPage() {
         ))}
       </div>
 
+      {tab !== "requests" && (
       <div className="flex flex-wrap gap-2">
         <input
           type="search"
           className="field max-w-xs"
-          placeholder={tab === "saved" ? "Search names, notes…" : "Search names, companies, notes…"}
+          placeholder={tab === "shared" ? "Search names, companies, notes…" : tab === "saved" ? "Search names, places, notes…" : "Search names, headlines…"}
           aria-label="Search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+      )}
 
       {error && (
         <p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm font-medium text-danger">
@@ -140,7 +228,9 @@ export default function ConnectionsPage() {
         </p>
       )}
 
-      {loading && !error ? (
+      {tab === "requests" ? (
+        <ContactRequestsPanel onPending={setPending} />
+      ) : loading && !error ? (
         <div className="grid gap-3 sm:grid-cols-2">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="skeleton h-24" />
@@ -148,35 +238,96 @@ export default function ConnectionsPage() {
         </div>
       ) : rows.length === 0 ? (
         <div className="panel p-8 text-center">
-          <p className="font-medium text-ink">{search ? "No matches" : tab === "saved" ? "No saved connections yet" : "Nobody has shared their details yet"}</p>
+          <p className="font-medium text-ink">
+            {search ? "No matches" : tab === "saved" ? "No saved connections yet" : tab === "shared" ? "Nobody has shared their details yet" : "No cards opened on this device yet"}
+          </p>
           <p className="mx-auto mt-1 max-w-md text-sm text-muted">
             {search
               ? "Try another search."
               : tab === "saved"
                 ? "Scan someone's HelloQR and tap “Save to my HelloQR”."
-                : "When someone opens your card, they can tap “Share your details” to send you their name and contact. You can turn this off under Profile → Contact card."}
+                : tab === "recent"
+                  ? "Every HelloQR card you open on this device shows up here, so you can find someone later even if you forgot to save them."
+                  : "When someone opens your card, they can tap “Share your details” to send you their name and contact. You can turn this off under Profile → Contact card."}
           </p>
+        </div>
+      ) : tab === "recent" ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+            <p>Cards you opened on this device, newest first. Stored only in this browser.</p>
+            <button
+              type="button"
+              className="font-medium hover:text-ink"
+              onClick={() => {
+                if (window.confirm("Clear the list of cards opened on this device?")) {
+                  dropRecent(recentAll.map((r) => r.username));
+                }
+              }}
+            >
+              Clear list
+            </button>
+          </div>
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {recentRows.map((r) => (
+              <li key={r.username} className="panel p-4">
+                <div className="flex gap-3">
+                  <Avatar src={r.thumb} name={r.displayName} className="size-12 text-sm" />
+                  <div className="min-w-0 flex-1">
+                    <Link href={`/${r.username}`} target="_blank" className="block truncate font-medium text-ink hover:underline">
+                      {r.displayName}
+                    </Link>
+                    {r.headline && <p className="truncate text-sm text-muted">{r.headline}</p>}
+                    <p className="mt-1 text-xs text-faint">Opened {fmtDate(r.at)}</p>
+                  </div>
+                  <button type="button" onClick={() => dropRecent([r.username])} className="self-start text-sm text-faint hover:text-danger" aria-label={`Remove ${r.displayName} from this list`}>
+                    ×
+                  </button>
+                </div>
+                {picked === r.username ? (
+                  <form
+                    className="mt-3 space-y-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveRecent(r);
+                    }}
+                  >
+                    <input className="field" maxLength={80} value={metAt} placeholder="Met at (optional)" aria-label="Met at" onChange={(e) => setMetAt(e.target.value)} />
+                    <textarea className="field min-h-16" maxLength={300} value={pickedNote} placeholder="Note (optional)" aria-label="Note" onChange={(e) => setPickedNote(e.target.value)} />
+                    <div className="flex gap-2">
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                        {busy ? "Saving…" : "Save"}
+                      </button>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => pick(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="mt-3 flex gap-2">
+                    <Link href={`/${r.username}`} target="_blank" className="btn btn-ghost btn-sm">
+                      Open card
+                    </Link>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => pick(r)}>
+                      Save with a note
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       ) : tab === "saved" ? (
         <ul className="grid gap-3 sm:grid-cols-2">
           {savedRows.map((r) => (
-            <li key={r.username} className="panel flex gap-3 p-4">
-              <Avatar src={r.thumb} name={r.displayName} className="size-12 text-sm" />
-              <div className="min-w-0 flex-1">
-                <Link href={`/${r.username}`} target="_blank" className="block truncate font-medium text-ink hover:underline">
-                  {r.displayName}
-                </Link>
-                {r.headline && <p className="truncate text-sm text-muted">{r.headline}</p>}
-                <p className="mt-1 text-xs text-faint">
-                  {r.eventName ? `Met at ${r.eventName} · ` : ""}
-                  {fmtDate(r.savedAt)}
-                </p>
-                {r.note && <p className="mt-2 rounded-lg bg-surface-2 p-2 text-sm whitespace-pre-line text-text">{r.note}</p>}
-              </div>
-              <button type="button" onClick={() => removeSaved(r)} className="self-start text-sm text-faint hover:text-danger" aria-label={`Remove ${r.displayName}`}>
-                ×
-              </button>
-            </li>
+            <SavedCard
+              key={r.username}
+              row={r}
+              live={live[r.username]}
+              uid={user.uid}
+              myName={profile.displayName}
+              myUsername={username}
+              onRemove={() => removeSaved(r)}
+            />
           ))}
         </ul>
       ) : (

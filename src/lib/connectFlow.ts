@@ -32,12 +32,11 @@ export async function loadSaveContext(username: string): Promise<SaveContext | n
   return { uid: user.uid, myUsername, existing };
 }
 
-/** Saves or updates the connection; an event tag from before events were removed is kept as it was. */
-export async function saveContact(ctx: SaveContext, username: string, connection: Omit<Connection, "savedAt" | "eventId" | "eventName">) {
+/** Saves or updates the connection; `eventName` is the free-text "Met at" place. */
+export async function saveContact(ctx: SaveContext, username: string, connection: Omit<Connection, "savedAt" | "eventId">) {
   await saveConnection(ctx.uid, username, {
     ...connection,
     eventId: ctx.existing?.eventId ?? "",
-    eventName: ctx.existing?.eventName ?? "",
     savedAt: ctx.existing?.savedAt,
   });
   if (!ctx.existing) {

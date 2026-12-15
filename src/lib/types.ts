@@ -64,6 +64,31 @@ export interface LinkItem {
   label: string;
 }
 
+export type ContactMode = "public" | "approval";
+
+/** profiles/{username}/contact/main; readable by the owner and by anyone with a grant. */
+export interface ContactDetails {
+  email: string;
+  phone: string;
+}
+
+/** profiles/{username}/requests/{requesterUid}; one per person, so a decline also stops repeat asks. */
+export interface ContactRequest {
+  name: string;
+  /** The requester's own HelloQR card, or "" when they have none. */
+  username: string;
+  message: string;
+  status: "pending" | "declined";
+  createdAt: number;
+}
+
+/** profiles/{username}/grants/{requesterUid}; its existence is what lets that person read the contact document. */
+export interface ContactGrant {
+  name: string;
+  username: string;
+  grantedAt: number;
+}
+
 /** Stored at profiles/{username}; readable by anyone who has the username. */
 export interface Profile {
   uid: string;
@@ -79,9 +104,11 @@ export interface Profile {
   roles: string[];
   links: LinkItem[];
   accent: Accent;
-  /** Shown publicly and put in the downloaded contact card when filled in. */
+  /** Public mode: shown and put in the downloaded contact card when filled in. Approval mode: always "" here. */
   contactEmail: string;
   contactPhone: string;
+  /** "approval" keeps email and phone in a private document that only approved people can read. Missing = "public". */
+  contactMode?: ContactMode;
   /** Lets visitors send their own details from the card. Missing on older profiles = on. */
   acceptLeads?: boolean;
   createdAt: number;

@@ -152,3 +152,27 @@ test("setPngDpi records the print resolution so the card opens at its real size"
   assert.equal(getPngDpi(out), 300);
   assert.equal(getPngDpi(setPngDpi(out, 600)), 600, "an existing pHYs is replaced, not duplicated");
 });
+
+test("vCard leaves out email and phone when a card keeps them private", () => {
+  const profile: Profile = {
+    uid: "u",
+    displayName: "Asha Rao",
+    headline: "Founder",
+    bio: "",
+    photo: "",
+    thumb: "",
+    roles: [],
+    links: [],
+    accent: "blue",
+    contactEmail: "",
+    contactPhone: "",
+    contactMode: "approval",
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  const closed = buildVCard(profile, "https://helloqr.example/asha");
+  assert.doesNotMatch(closed, /EMAIL|TEL/);
+  const shared = buildVCard({ ...profile, contactEmail: "asha@example.com", contactPhone: "+919800000000" }, "https://helloqr.example/asha");
+  assert.match(shared, /\r\nEMAIL;TYPE=INTERNET:asha@example\.com\r\n/);
+  assert.match(shared, /\r\nTEL;TYPE=CELL:\+919800000000\r\n/);
+});

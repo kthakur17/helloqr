@@ -26,6 +26,7 @@ export function SaveToHelloQR({
 }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const [note, setNote] = useState("");
+  const [metAt, setMetAt] = useState("");
   const [saving, setSaving] = useState(false);
   const autoStarted = useRef(false);
   const router = useRouter();
@@ -44,6 +45,7 @@ export function SaveToHelloQR({
         return;
       }
       setNote(ctx.existing?.note ?? "");
+      setMetAt(ctx.existing?.eventName ?? "");
       setState({ kind: "open", ctx });
     } catch (error) {
       setState({ kind: "error", message: error instanceof Error ? error.message : "Something went wrong." });
@@ -71,6 +73,7 @@ export function SaveToHelloQR({
         displayName,
         headline,
         thumb,
+        eventName: metAt.trim().slice(0, 80),
         note: note.trim().slice(0, 300),
       });
       setState({ kind: "saved" });
@@ -108,6 +111,17 @@ export function SaveToHelloQR({
           }}
         >
           <p className="font-medium text-ink">{state.ctx.existing ? "Update saved contact" : `Save ${firstName} to your connections`}</p>
+          <label className="label mt-3" htmlFor="metAt">
+            Met at (only you see this)
+          </label>
+          <input
+            id="metAt"
+            className="field"
+            maxLength={80}
+            value={metAt}
+            placeholder="Bangalore Tech Summit, Nov 2026"
+            onChange={(e) => setMetAt(e.target.value)}
+          />
           <label className="label mt-3" htmlFor="note">
             Note (only you see this)
           </label>

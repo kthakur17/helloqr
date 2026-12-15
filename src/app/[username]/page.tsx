@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ViewBeacon } from "@/components/profile/ProfileActions";
 import { ProfileView } from "@/components/profile/ProfileView";
+import { RequestContact } from "@/components/profile/RequestContact";
+import { RememberVisit } from "@/components/profile/RememberVisit";
 import { SaveToHelloQR } from "@/components/profile/SaveToHelloQR";
 import { ShareBack } from "@/components/profile/ShareBack";
 import { getPublicProfile } from "@/lib/firebase/server";
@@ -35,9 +37,11 @@ export default async function PublicProfilePage({ params }: PageProps<"/[usernam
     <main className="min-h-dvh px-3 py-4 sm:px-6 sm:py-10">
       <ProfileView profile={profile} username={username}>
         {profile.acceptLeads !== false && <ShareBack username={username} firstName={profile.displayName.split(/\s+/)[0]} />}
+        {profile.contactMode === "approval" && <RequestContact username={username} firstName={profile.displayName.split(/\s+/)[0]} />}
         <SaveToHelloQR username={username} displayName={profile.displayName} headline={profile.headline} thumb={profile.thumb} />
       </ProfileView>
       <ViewBeacon username={username} />
+      <RememberVisit username={username} displayName={profile.displayName} headline={profile.headline} thumb={profile.thumb} />
     </main>
   );
 }

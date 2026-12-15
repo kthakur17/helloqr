@@ -7,6 +7,9 @@ rules_version = '2';
 //   profiles/{username}                  public by username (no listing)
 //   profiles/{username}/counters/{key}   anyone may add exactly 1; only the owner reads
 //   profiles/{username}/leads/{id}       details visitors sent to the owner; only the owner reads
+//   profiles/{username}/contact/main     private email + phone (approval mode); owner and granted people read
+//   profiles/{username}/requests/{uid}   "may I have your contact details"; the requester and the owner read
+//   profiles/{username}/grants/{uid}     owner-approved people; its existence unlocks contact/main
 //   retired/{username}                   usernames of deleted accounts, never reusable
 //   feedback/{id}                        product feedback; write-only, read in the Firebase console
 //   events/{eventId}                     public by id; organiser edits
@@ -33,7 +36,7 @@ service cloud.firestore {
 
     function validProfile(d) {
       return d.keys().hasOnly(['uid', 'displayName', 'headline', 'bio', 'photo', 'thumb', 'cover', 'roles', 'links',
-          'accent', 'contactEmail', 'contactPhone', 'acceptLeads', 'createdAt', 'updatedAt'])
+          'accent', 'contactEmail', 'contactPhone', 'contactMode', 'acceptLeads', 'createdAt', 'updatedAt'])
         && d.keys().hasAll(['uid', 'displayName', 'headline', 'bio', 'photo', 'thumb', 'roles', 'links',
           'accent', 'contactEmail', 'contactPhone', 'createdAt', 'updatedAt'])
         && str(d.displayName, 1, 60)
@@ -48,6 +51,9 @@ service cloud.firestore {
         && str(d.contactEmail, 0, 120)
         && str(d.contactPhone, 0, 30)
         && (!('acceptLeads' in d) || d.acceptLeads is bool)
+        && (!('contactMode' in d) || d.contactMode in ['public', 'approval'])
+        // Approval mode keeps email and phone out of this public document, whatever the client sends.
+        && (!('contactMode' in d) || d.contactMode == 'public' || (d.contactEmail == '' && d.contactPhone == ''))
         && d.createdAt is int && d.updatedAt is int;
     }
 
@@ -111,6 +117,56 @@ service cloud.firestore {
       allow delete: if signedIn()
         && resource.data.uid == request.auth.uid
         && existsAfter(/databases/$(database)/documents/retired/$(username));
+
+      function isOwner() {
+        return signedIn() && get(/databases/$(database)/documents/profiles/$(username)).data.uid == request.auth.uid;
+      }
+
+      // Email and phone of an approval-mode card. Only the owner writes it; granted people read it.
+      match /contact/{id} {
+        allow read: if isOwner() || (signedIn() && exists(/databases/$(database)/documents/profiles/$(username)/grants/$(request.auth.uid)));
+        allow create, update: if isOwner() && id == 'main'
+          && request.resource.data.keys().hasOnly(['email', 'phone'])
+          && str(request.resource.data.email, 0, 120)
+          && str(request.resource.data.phone, 0, 30);
+        allow delete: if isOwner();
+      }
+
+      // One request per signed-in person. A decline keeps the document, so the same person can't keep asking.
+      match /requests/{uid} {
+        allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+        allow list: if isOwner();
+        allow create: if signedIn() && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/profiles/$(username))
+          && get(/databases/$(database)/documents/profiles/$(username)).data.get('contactMode', 'public') == 'approval'
+          && get(/databases/$(database)/documents/profiles/$(username)).data.uid != request.auth.uid
+          && !exists(/databases/$(database)/documents/profiles/$(username)/grants/$(uid))
+          && request.resource.data.keys().hasOnly(['name', 'username', 'message', 'status', 'createdAt'])
+          && request.resource.data.keys().hasAll(['name', 'username', 'message', 'status', 'createdAt'])
+          && str(request.resource.data.name, 1, 60)
+          && str(request.resource.data.username, 0, 30)
+          && (request.resource.data.username == '' || request.resource.data.username == myUsername())
+          && str(request.resource.data.message, 0, 200)
+          && request.resource.data.status == 'pending'
+          && request.resource.data.createdAt is int;
+        allow update: if isOwner()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status == 'declined';
+        allow delete: if signedIn() && (request.auth.uid == uid || isOwner());
+      }
+
+      // Created by the owner when approving a request; deleting it revokes access.
+      match /grants/{uid} {
+        allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+        allow list: if isOwner();
+        allow create: if isOwner()
+          && exists(/databases/$(database)/documents/profiles/$(username)/requests/$(uid))
+          && request.resource.data.keys().hasOnly(['name', 'username', 'grantedAt'])
+          && str(request.resource.data.name, 1, 60)
+          && str(request.resource.data.username, 0, 30)
+          && request.resource.data.grantedAt is int;
+        allow delete: if isOwner();
+      }
 
       // Details visitors send to the card owner. Created by the server route /api/lead.
       match /leads/{leadId} {
