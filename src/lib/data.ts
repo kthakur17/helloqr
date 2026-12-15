@@ -129,6 +129,10 @@ export async function saveConnection(uid: string, username: string, connection: 
   await setDoc(doc(db(), "users", uid, "connections", username), data);
 }
 
+export async function countConnections(uid: string): Promise<number> {
+  return (await getCountFromServer(collection(db(), "users", uid, "connections"))).data().count;
+}
+
 export async function removeConnection(uid: string, username: string) {
   await deleteDoc(doc(db(), "users", uid, "connections", username));
 }

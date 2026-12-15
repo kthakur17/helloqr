@@ -6,7 +6,7 @@ import { BrandChip } from "@/components/BrandIcon";
 import { CopyButton } from "@/components/dashboard/CopyButton";
 import { useAccount } from "@/components/dashboard/DashboardShell";
 import { StatTile } from "@/components/dashboard/StatTile";
-import { countLeads, getCounters } from "@/lib/data";
+import { countConnections, countLeads, getCounters } from "@/lib/data";
 import { displayValue, linkTitle } from "@/lib/links";
 import { qrSvg } from "@/lib/qr";
 import { ACCENT_HEX } from "@/lib/types";
@@ -20,10 +20,11 @@ function ArrowTile() {
 }
 
 export default function OverviewPage() {
-  const { username, profile } = useAccount();
+  const { user, username, profile } = useAccount();
   const [counters, setCounters] = useState<Record<string, number> | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [shared, setShared] = useState<number | null>(null);
+  const [met, setMet] = useState<number | null>(null);
 
   useEffect(() => {
     getCounters(username)
@@ -32,7 +33,10 @@ export default function OverviewPage() {
     countLeads(username)
       .then(setShared)
       .catch(() => setShared(0));
-  }, [username]);
+    countConnections(user.uid)
+      .then(setMet)
+      .catch(() => setMet(0));
+  }, [username, user.uid]);
 
   const origin = window.location.origin;
   const cardUrl = `${origin}/${username}`;
@@ -113,6 +117,13 @@ export default function OverviewPage() {
         <StatTile label="QR scans" value={stat("scans")} hint="Views from your printed or shown code" tone="dark" />
         <StatTile label="Contacts saved" value={stat("vcard")} hint="Downloads of your contact card" />
         <StatTile label="Saved on HelloQR" value={stat("saves")} hint="People who added you to their connections" />
+        <StatTile
+          label="People I've met"
+          value={met}
+          hint={shared ? `Saved by you · ${shared.toLocaleString("en-IN")} more sent you their details` : "People you saved to your connections"}
+          href="/dashboard/connections"
+          className="md:col-span-2 lg:col-span-1"
+        />
 
         <section className="panel p-6 md:col-span-2 lg:col-span-3 sm:p-7">
           <div className="flex items-center justify-between gap-3">

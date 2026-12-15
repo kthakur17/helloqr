@@ -1,7 +1,25 @@
-export function StatTile({ label, value, hint, tone = "default" }: { label: string; value: number | null; hint: string; tone?: "default" | "dark" }) {
+import Link from "next/link";
+
+export function StatTile({
+  label,
+  value,
+  hint,
+  tone = "default",
+  href,
+  className = "",
+}: {
+  label: string;
+  value: number | null;
+  hint: string;
+  tone?: "default" | "dark";
+  /** Makes the whole tile a link. */
+  href?: string;
+  className?: string;
+}) {
   const dark = tone === "dark";
-  return (
-    <div className={`flex min-h-40 flex-col justify-between gap-4 p-6 ${dark ? "rounded-[1.25rem] bg-ink text-bg" : "panel"}`}>
+  const classes = `flex min-h-40 flex-col justify-between gap-4 p-6 ${dark ? "rounded-[1.25rem] bg-ink text-bg" : "panel"} ${href ? "transition-colors hover:bg-surface-2" : ""} ${className}`;
+  const body = (
+    <>
       <p className={`text-[0.8rem] font-medium tracking-[0.03em] uppercase ${dark ? "opacity-60" : "text-muted"}`}>{label}</p>
       <div>
         {value === null ? (
@@ -13,6 +31,13 @@ export function StatTile({ label, value, hint, tone = "default" }: { label: stri
         )}
         <p className={`mt-2 text-xs ${dark ? "opacity-60" : "text-faint"}`}>{hint}</p>
       </div>
-    </div>
+    </>
+  );
+  return href ? (
+    <Link href={href} className={classes}>
+      {body}
+    </Link>
+  ) : (
+    <div className={classes}>{body}</div>
   );
 }
