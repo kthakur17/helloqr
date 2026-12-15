@@ -102,7 +102,7 @@ export function FindSomeone({
           id="find-someone"
           type="search"
           className="field"
-          placeholder="Whatever you remember, e.g. Salesforce Indore November"
+          placeholder="Salesforce, Indore, November…"
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />

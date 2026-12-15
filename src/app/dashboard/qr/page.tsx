@@ -153,7 +153,7 @@ function Segmented<T extends string>({
             type="button"
             aria-pressed={value === o.id}
             onClick={() => onChange(o.id)}
-            className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${value === o.id ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink"}`}
+            className={`rounded-lg px-2 py-2.5 text-xs font-medium transition ${value === o.id ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink"}`}
           >
             {o.text}
           </button>
@@ -417,7 +417,7 @@ export default function QrStudioPage() {
                       <span className="block text-lg leading-none" style={{ fontFamily: CARD_FONTS[key].heading, fontWeight: CARD_FONTS[key].headingWeight }}>
                         Aa
                       </span>
-                      <span className="mt-1 block text-[0.68rem] font-medium">{CARD_FONTS[key].label}</span>
+                      <span className="mt-1 block text-xs font-medium">{CARD_FONTS[key].label}</span>
                     </button>
                   ))}
                 </div>

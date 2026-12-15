@@ -116,7 +116,7 @@ export default async function LinkPageRoute({ params }: PageProps<"/l/[slug]">) 
 
         <footer className="flex justify-center pt-5 pb-1">
           <span className="flex items-center gap-4 text-xs text-faint">
-            <Link href="/" className="inline-flex items-center gap-1.5 transition-colors hover:text-ink">
+            <Link href="/" className="-my-2.5 inline-flex items-center gap-1.5 py-2.5 transition-colors hover:text-ink">
               <LogoMark size={14} /> Create your own on HelloQR
             </Link>
             <ThemeToggle className="-my-2" />

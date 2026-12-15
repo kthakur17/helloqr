@@ -274,7 +274,7 @@ export default function ConnectionsPage() {
 
       {!searching && (
         <>
-      <div className="inline-flex rounded-xl border border-line bg-surface-2 p-1" role="tablist" aria-label="Connection lists">
+      <div className="flex max-w-full overflow-x-auto rounded-xl border border-line bg-surface-2 p-1 [scrollbar-width:none] sm:inline-flex [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Connection lists">
         {(
           [
             ["saved", "Saved by you", saved?.length],
@@ -289,7 +289,7 @@ export default function ConnectionsPage() {
             role="tab"
             aria-selected={tab === id}
             onClick={() => setTab(id)}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${tab === id ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink"}`}
+            className={`shrink-0 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition ${tab === id ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink"}`}
           >
             {label}
             {count !== undefined && <span className="ml-1.5 text-faint tabular-nums">{count}</span>}
@@ -321,7 +321,7 @@ export default function ConnectionsPage() {
           <div>
             <p>{syncOn ? "Cards you opened, newest first. Kept in your account so your other devices show them too." : "Cards you opened on this device, newest first. Stored only in this browser."}</p>
             {syncOn !== null && (
-              <button type="button" className="mt-1 font-medium text-ink underline-offset-2 hover:underline" disabled={syncBusy} onClick={() => toggleSync(!syncOn)}>
+              <button type="button" className="-my-1 py-2 font-medium text-ink underline-offset-2 hover:underline" disabled={syncBusy} onClick={() => toggleSync(!syncOn)}>
                 {syncBusy ? "Working…" : syncOn ? "Stop syncing across my devices" : "Sync across my devices"}
               </button>
             )}
@@ -329,7 +329,7 @@ export default function ConnectionsPage() {
           {recentAll.length > 0 && (
           <button
             type="button"
-            className="font-medium hover:text-ink"
+            className="-my-2 py-2 font-medium hover:text-ink"
             onClick={() => {
               if (window.confirm("Clear the list of cards opened on this device?")) {
                 dropRecent(recentAll.map((r) => r.username));
@@ -379,7 +379,7 @@ export default function ConnectionsPage() {
                     {r.headline && <p className="truncate text-sm text-muted">{r.headline}</p>}
                     <p className="mt-1 text-xs text-faint">Opened {fmtDate(r.at)}</p>
                   </div>
-                  <button type="button" onClick={() => dropRecent([r.username])} className="self-start text-sm text-faint hover:text-danger" aria-label={`Remove ${r.displayName} from this list`}>
+                  <button type="button" onClick={() => dropRecent([r.username])} className="-m-2 self-start p-2 text-sm text-faint hover:text-danger" aria-label={`Remove ${r.displayName} from this list`}>
                     ×
                   </button>
                 </div>
@@ -469,7 +469,7 @@ export default function ConnectionsPage() {
                     Save to phone contacts
                   </button>
                 </div>
-                <button type="button" onClick={() => removeShared(r)} className="self-start text-sm text-faint hover:text-danger" aria-label={`Delete ${r.name}`}>
+                <button type="button" onClick={() => removeShared(r)} className="-m-2 self-start p-2 text-sm text-faint hover:text-danger" aria-label={`Delete ${r.name}`}>
                   ×
                 </button>
               </li>

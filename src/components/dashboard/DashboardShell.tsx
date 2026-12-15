@@ -40,6 +40,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     }
   }, [state.status, pathname, router]);
 
+  useEffect(() => {
+    // On a narrow screen the current tab can sit past the edge of the scrolling bar.
+    document.querySelector('nav[aria-label="Dashboard"] [aria-current="page"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [pathname, state.status]);
+
   // Full-screen QR: no chrome, and it renders from its offline copy even before the account loads.
   if (pathname === "/dashboard/show") {
     return <>{children}</>;
@@ -119,7 +124,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             </details>
           </div>
         </div>
-        <nav className="wrap -mb-px flex gap-1 overflow-x-auto" aria-label="Dashboard">
+        <nav className="wrap -mb-px flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Dashboard">
           {NAV.map((item) => {
             const active = item.href === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(item.href);
             return (

@@ -110,7 +110,7 @@ export function SavedCard({
           </div>
         )}
       </div>
-      <button type="button" onClick={onRemove} className="self-start text-sm text-faint hover:text-danger" aria-label={`Remove ${row.displayName}`}>
+      <button type="button" onClick={onRemove} className="-m-2 self-start p-2 text-sm text-faint hover:text-danger" aria-label={`Remove ${row.displayName}`}>
         ×
       </button>
     </li>

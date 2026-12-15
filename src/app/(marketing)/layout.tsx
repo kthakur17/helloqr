@@ -29,16 +29,16 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
         <div className="wrap flex flex-col items-center justify-between gap-3 py-8 text-sm text-muted sm:flex-row">
           <p>HelloQR. Your digital business card.</p>
           <nav className="flex gap-5" aria-label="Footer">
-            <Link href="/about" className="hover:text-ink">
+            <Link href="/about" className="-my-2 inline-block py-2 hover:text-ink">
               About
             </Link>
-            <Link href="/privacy" className="hover:text-ink">
+            <Link href="/privacy" className="-my-2 inline-block py-2 hover:text-ink">
               Privacy
             </Link>
-            <Link href="/terms" className="hover:text-ink">
+            <Link href="/terms" className="-my-2 inline-block py-2 hover:text-ink">
               Terms
             </Link>
-            <Link href="/feedback" className="hover:text-ink">
+            <Link href="/feedback" className="-my-2 inline-block py-2 hover:text-ink">
               Feedback
             </Link>
           </nav>

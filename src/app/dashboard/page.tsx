@@ -117,7 +117,7 @@ export default function OverviewPage() {
         <section className="panel p-6 md:col-span-2 lg:col-span-3 sm:p-7">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-ink">Link taps</h2>
-            <Link href="/dashboard/profile" className="text-sm font-semibold text-muted hover:text-ink">
+            <Link href="/dashboard/profile" className="-my-2 py-2 text-sm font-semibold text-muted hover:text-ink">
               Edit links
             </Link>
           </div>

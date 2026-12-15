@@ -145,10 +145,10 @@ export function ProfileView({
           </span>
         ) : (
           <span className="flex items-center gap-4 text-xs text-faint">
-            <Link href="/" className="inline-flex items-center gap-1.5 transition-colors hover:text-ink">
+            <Link href="/" className="-my-2.5 inline-flex items-center gap-1.5 py-2.5 transition-colors hover:text-ink">
               <LogoMark size={14} /> Create your own on HelloQR
             </Link>
-            <a href={`mailto:${owner.email}?subject=${encodeURIComponent(`HelloQR report: /${username}`)}`} className="transition-colors hover:text-ink">
+            <a href={`mailto:${owner.email}?subject=${encodeURIComponent(`HelloQR report: /${username}`)}`} className="-my-2.5 py-2.5 transition-colors hover:text-ink">
               Report
             </a>
             <ThemeToggle className="-my-2" />
