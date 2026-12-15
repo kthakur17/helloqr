@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Avatar } from "@/components/Avatar";
+import { FindSomeone } from "@/components/dashboard/FindSomeone";
 import { ContactRequestsPanel } from "@/components/dashboard/ContactRequestsPanel";
 import { SavedCard } from "@/components/dashboard/SavedCard";
 import { useAccount } from "@/components/dashboard/DashboardShell";
@@ -39,6 +40,8 @@ export default function ConnectionsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [find, setFind] = useState("");
+  const searching = find.trim().length > 0;
 
   useEffect(() => {
     void Promise.resolve().then(() => setRecent(readRecent()));
@@ -186,6 +189,10 @@ export default function ConnectionsPage() {
         </button>
       </div>
 
+      <FindSomeone value={find} onChange={setFind} saved={saved ?? []} live={live} recent={recentAll} shared={shared ?? []} />
+
+      {!searching && (
+        <>
       <div className="inline-flex rounded-xl border border-line bg-surface-2 p-1" role="tablist" aria-label="Connection lists">
         {(
           [
@@ -376,6 +383,8 @@ export default function ConnectionsPage() {
             );
           })}
         </ul>
+      )}
+        </>
       )}
     </div>
   );
