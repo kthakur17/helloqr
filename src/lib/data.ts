@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase/client";
+import type { RecentCard } from "@/lib/recent";
 import type { Connection, ContactDetails, ContactGrant, ContactRequest, EventDoc, JoinedEvent, Lead, Profile } from "@/lib/types";
 
 export async function getMyUsername(uid: string): Promise<string | null> {
@@ -200,4 +201,45 @@ export async function deleteContactRequest(username: string, uid: string) {
 
 export async function revokeContactGrant(username: string, uid: string) {
   await deleteDoc(doc(db(), "profiles", username, "grants", uid));
+}
+
+// ---------- synced "recently opened" (opt-in) ----------
+
+export async function getSyncPref(uid: string): Promise<boolean> {
+  const snap = await getDoc(doc(db(), "users", uid, "prefs", "sync"));
+  return snap.exists() && snap.data().on === true;
+}
+
+export async function setSyncPref(uid: string, on: boolean) {
+  const ref = doc(db(), "users", uid, "prefs", "sync");
+  if (on) {
+    await setDoc(ref, { on: true, at: Date.now() });
+  } else {
+    await deleteDoc(ref);
+  }
+}
+
+export async function listSeen(uid: string): Promise<RecentCard[]> {
+  const snap = await getDocs(collection(db(), "users", uid, "seen"));
+  return snap.docs.map((d) => ({ username: d.id, ...(d.data() as Omit<RecentCard, "username">) }));
+}
+
+async function inChunks(uid: string, items: string[], apply: (batch: ReturnType<typeof writeBatch>, item: string) => void) {
+  for (let i = 0; i < items.length; i += 400) {
+    const batch = writeBatch(db());
+    items.slice(i, i + 400).forEach((item) => apply(batch, item));
+    await batch.commit();
+  }
+}
+
+export async function putSeen(uid: string, cards: RecentCard[]) {
+  const byName = new Map(cards.map((c) => [c.username, c]));
+  await inChunks(uid, [...byName.keys()], (batch, username) => {
+    const c = byName.get(username)!;
+    batch.set(doc(db(), "users", uid, "seen", username), { displayName: c.displayName, headline: c.headline, thumb: c.thumb, at: c.at });
+  });
+}
+
+export async function deleteSeen(uid: string, usernames: string[]) {
+  await inChunks(uid, usernames, (batch, username) => batch.delete(doc(db(), "users", uid, "seen", username)));
 }

@@ -64,8 +64,10 @@ export default function PrivacyPage() {
             it secure; to stop spam, the &ldquo;Share your details&rdquo; form briefly keeps a count of submissions per IP address in
             memory, which is never stored. Your browser stores your QR-page settings, a short-lived note so one visit isn&apos;t
             counted twice, a copy of your own QR details so &ldquo;Show my QR&rdquo; works without a connection, and a list of the
-            cards you opened on that device (name, headline, photo) so you can find someone again later. That list never leaves
-            your browser, and you can clear it under Connections &rarr; Recently opened.
+            cards you opened on that device (name, headline, photo) so you can find someone again later. By default that list never
+            leaves your browser. If you turn on &ldquo;Sync across my devices&rdquo; under Connections &rarr; Recently opened, a private
+            copy (the same name, headline and photo, and when you opened it) is stored with your account so your other devices can
+            show it. Only you can read it, and turning sync off or clearing the list deletes it.
           </li>
         </ul>
         <p>

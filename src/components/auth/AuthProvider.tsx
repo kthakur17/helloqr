@@ -79,6 +79,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       // The offline QR copy belongs to this account; don't leave it on a shared device.
       window.localStorage.removeItem("hq:show");
+      window.localStorage.removeItem("hq:sync");
+      window.localStorage.removeItem("hq:sync:at");
     } catch {
       // Private mode: nothing was stored.
     }

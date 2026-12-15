@@ -9,9 +9,9 @@ import { SavedCard } from "@/components/dashboard/SavedCard";
 import { useAccount } from "@/components/dashboard/DashboardShell";
 import { downloadBlob } from "@/lib/cards";
 import { toCsv } from "@/lib/csv";
-import { deleteLead, getProfile, listConnections, listContactRequests, listLeads, removeConnection, saveConnection } from "@/lib/data";
+import { deleteLead, deleteSeen, getProfile, getSyncPref, listSeen, putSeen, setSyncPref, listConnections, listContactRequests, listLeads, removeConnection, saveConnection } from "@/lib/data";
 import { hrefFor } from "@/lib/links";
-import { readRecent, writeRecent, type RecentCard } from "@/lib/recent";
+import { mergeRecent, readRecent, SYNC_AT_KEY, SYNC_FLAG_KEY, writeRecent, type RecentCard } from "@/lib/recent";
 import { track } from "@/lib/track";
 import type { Connection, Lead, Profile } from "@/lib/types";
 import { buildLeadVCard } from "@/lib/vcard";
@@ -41,11 +41,35 @@ export default function ConnectionsPage() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [find, setFind] = useState("");
+  // null until the account's choice is known; true means this list is also kept in the account.
+  const [syncOn, setSyncOn] = useState<boolean | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
   const searching = find.trim().length > 0;
 
   useEffect(() => {
     void Promise.resolve().then(() => setRecent(readRecent()));
   }, []);
+
+  useEffect(() => {
+    // Learn whether the account syncs, and if so catch this device up.
+    let active = true;
+    getSyncPref(user.uid)
+      .then(async (on) => {
+        if (!active) {
+          return;
+        }
+        setSyncOn(on);
+        setLocalSync(on);
+        if (on) {
+          await runSync(Number(window.localStorage.getItem(SYNC_AT_KEY) ?? 0) || 0);
+        }
+      })
+      .catch(() => setSyncOn(null));
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per account
+  }, [user.uid]);
 
   useEffect(() => {
     listConnections(user.uid)
@@ -108,6 +132,63 @@ export default function ConnectionsPage() {
     const next = (recent ?? []).filter((r) => !usernames.includes(r.username));
     writeRecent(next);
     setRecent(next);
+    if (syncOn) {
+      deleteSeen(user.uid, usernames).catch(() => setError("Removed here, but couldn't remove it from your other devices. Try again."));
+    }
+  }
+
+  function setLocalSync(on: boolean, at?: number) {
+    try {
+      if (on) {
+        window.localStorage.setItem(SYNC_FLAG_KEY, "1");
+      } else {
+        window.localStorage.removeItem(SYNC_FLAG_KEY);
+        window.localStorage.removeItem(SYNC_AT_KEY);
+      }
+      if (at !== undefined) {
+        window.localStorage.setItem(SYNC_AT_KEY, String(at));
+      }
+    } catch {
+      // Private mode: this device just won't sync on its own.
+    }
+  }
+
+  /** Merges this device's list with the account's copy; the sync time only moves forward once everything is written. */
+  async function runSync(startAt: number) {
+    const [remote, local] = await Promise.all([listSeen(user.uid), Promise.resolve(readRecent())]);
+    const { merged, upload, drop } = mergeRecent(local, remote, startAt);
+    await putSeen(user.uid, upload);
+    await deleteSeen(user.uid, drop);
+    writeRecent(merged);
+    setRecent(merged);
+    setLocalSync(true, Date.now());
+  }
+
+  async function toggleSync(on: boolean) {
+    if (!on && !window.confirm("Stop syncing? The copy kept in your account is deleted. The list on each device stays where it is.")) {
+      return;
+    }
+    setSyncBusy(true);
+    setError("");
+    try {
+      if (on) {
+        await setSyncPref(user.uid, true);
+        await runSync(0);
+      } else {
+        const remote = await listSeen(user.uid);
+        await deleteSeen(
+          user.uid,
+          remote.map((c) => c.username),
+        );
+        await setSyncPref(user.uid, false);
+        setLocalSync(false);
+      }
+      setSyncOn(on);
+    } catch {
+      setError(on ? "Couldn't turn sync on. Try again." : "Couldn't turn sync off. Try again.");
+    } finally {
+      setSyncBusy(false);
+    }
   }
 
   async function saveRecent(card: RecentCard) {
@@ -261,7 +342,14 @@ export default function ConnectionsPage() {
       ) : tab === "recent" ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-            <p>Cards you opened on this device, newest first. Stored only in this browser.</p>
+            <div>
+              <p>{syncOn ? "Cards you opened, newest first. Kept in your account so your other devices show them too." : "Cards you opened on this device, newest first. Stored only in this browser."}</p>
+              {syncOn !== null && (
+                <button type="button" className="mt-1 font-medium text-ink underline-offset-2 hover:underline" disabled={syncBusy} onClick={() => toggleSync(!syncOn)}>
+                  {syncBusy ? "Working…" : syncOn ? "Stop syncing across my devices" : "Sync across my devices"}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               className="font-medium hover:text-ink"

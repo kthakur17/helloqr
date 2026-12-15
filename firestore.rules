@@ -4,6 +4,8 @@ rules_version = '2';
 //   users/{uid}                          private: { username, createdAt }  (username is permanent)
 //   users/{uid}/joined/{eventId}         private mirror of events the user joined
 //   users/{uid}/connections/{username}   private: people the user saved
+//   users/{uid}/seen/{username}          private, opt-in: cards the user opened, synced across their devices
+//   users/{uid}/prefs/sync               private: exists while the user has turned device sync on
 //   profiles/{username}                  public by username (no listing)
 //   profiles/{username}/counters/{key}   anyone may add exactly 1; only the owner reads
 //   profiles/{username}/leads/{id}       details visitors sent to the owner; only the owner reads
@@ -82,6 +84,23 @@ service cloud.firestore {
           && str(request.resource.data.date, 0, 10)
           && request.resource.data.joinedAt is int;
         allow delete: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /seen/{username} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['displayName', 'headline', 'thumb', 'at'])
+          && request.resource.data.keys().hasAll(['displayName', 'headline', 'thumb', 'at'])
+          && validSnapshot(request.resource.data)
+          && request.resource.data.at is int;
+      }
+
+      match /prefs/{id} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn() && request.auth.uid == uid && id == 'sync'
+          && request.resource.data.keys().hasOnly(['on', 'at'])
+          && request.resource.data.on is bool
+          && request.resource.data.at is int;
       }
 
       match /connections/{username} {

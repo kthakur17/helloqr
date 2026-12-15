@@ -6,13 +6,13 @@ import {
   type User,
 } from "firebase/auth";
 import { collection, doc, getDocs, writeBatch, type DocumentReference } from "firebase/firestore";
-import { getCounters, getMyContact, listConnections, listContactGrants, listContactRequests, listJoined, listLeads, listMyEvents } from "@/lib/data";
+import { getCounters, getMyContact, listConnections, listSeen, listContactGrants, listContactRequests, listJoined, listLeads, listMyEvents } from "@/lib/data";
 import { db } from "@/lib/firebase/client";
 import type { Profile } from "@/lib/types";
 
 /** Everything HelloQR holds about the signed-in person, as one JSON-ready object. */
 export async function exportAccount(user: User, username: string, profile: Profile) {
-  const [counters, connections, joined, organised, sharedWithYou, privateContact, contactRequests, contactApprovals] = await Promise.all([
+  const [counters, connections, joined, organised, sharedWithYou, privateContact, contactRequests, contactApprovals, syncedOpened] = await Promise.all([
     getCounters(username),
     listConnections(user.uid),
     listJoined(user.uid),
@@ -21,6 +21,7 @@ export async function exportAccount(user: User, username: string, profile: Profi
     getMyContact(username),
     listContactRequests(username),
     listContactGrants(username),
+    listSeen(user.uid),
   ]);
   return {
     exportedAt: new Date().toISOString(),
@@ -39,6 +40,7 @@ export async function exportAccount(user: User, username: string, profile: Profi
     privateContact,
     contactRequests,
     contactApprovals,
+    openedCards: syncedOpened,
     eventsJoined: joined,
     eventsOrganised: organised,
   };
@@ -74,7 +76,9 @@ export async function deleteAccount(user: User, username: string, onStep: (step:
 
   onStep("Removing saved connections");
   const connections = await getDocs(collection(store, "users", uid, "connections"));
-  await deleteAll(connections.docs.map((d) => d.ref));
+  const seen = await getDocs(collection(store, "users", uid, "seen"));
+  const prefs = await getDocs(collection(store, "users", uid, "prefs"));
+  await deleteAll([...connections.docs, ...seen.docs, ...prefs.docs].map((d) => d.ref));
 
   onStep("Removing events you organised");
   for (const event of await listMyEvents(uid)) {
