@@ -117,13 +117,6 @@ export default function OverviewPage() {
         <StatTile label="QR scans" value={stat("scans")} hint="Views from your printed or shown code" tone="dark" />
         <StatTile label="Contacts saved" value={stat("vcard")} hint="Downloads of your contact card" />
         <StatTile label="Saved on HelloQR" value={stat("saves")} hint="People who added you to their connections" />
-        <StatTile
-          label="People I've met"
-          value={met}
-          hint={shared ? `Saved by you · ${shared.toLocaleString("en-IN")} more sent you their details` : "People you saved to your connections"}
-          href="/dashboard/connections"
-          className="md:col-span-2 lg:col-span-1"
-        />
 
         <section className="panel p-6 md:col-span-2 lg:col-span-3 sm:p-7">
           <div className="flex items-center justify-between gap-3">
@@ -169,29 +162,25 @@ export default function OverviewPage() {
             <span className="font-display text-2xl font-extrabold tracking-[-0.02em]">Show my QR</span>
           </Link>
 
-          {shared !== null && shared > 0 ? (
-            <Link
-              href="/dashboard/connections?tab=shared"
-              className="tile-hover group flex min-h-40 flex-col justify-between rounded-[1.25rem] bg-matcha/45 p-6 text-ink"
-            >
-              <span className="flex items-start justify-between">
-                <span className="text-[0.8rem] font-medium tracking-[0.03em] uppercase opacity-70">Shared with you</span>
-                <ArrowTile />
+          <Link
+            href={met === 0 && shared ? "/dashboard/connections?tab=shared" : "/dashboard/connections"}
+            className="tile-hover group flex min-h-40 flex-col justify-between rounded-[1.25rem] bg-matcha/45 p-6 text-ink"
+          >
+            <span className="flex items-start justify-between">
+              <span className="text-[0.8rem] font-medium tracking-[0.03em] uppercase opacity-70">People I&apos;ve met</span>
+              <ArrowTile />
+            </span>
+            <span>
+              {met === null ? (
+                <span className="block h-10 w-16 rounded-xl bg-ink/10" />
+              ) : (
+                <span className="block font-display text-[2.75rem] leading-none font-extrabold tracking-[-0.03em] tabular-nums">{met.toLocaleString("en-IN")}</span>
+              )}
+              <span className="mt-1 block text-sm opacity-75">
+                {shared ? `Saved by you · ${shared.toLocaleString("en-IN")} more sent you their details` : "People you saved to your connections"}
               </span>
-              <span>
-                <span className="block font-display text-[2.75rem] leading-none font-extrabold tracking-[-0.03em] tabular-nums">{shared}</span>
-                <span className="mt-1 block text-sm opacity-75">{shared === 1 ? "person sent you their details" : "people sent you their details"}</span>
-              </span>
-            </Link>
-          ) : (
-            <Link href="/dashboard/qr" className="panel tile-hover group flex min-h-40 flex-col justify-between p-6 text-ink">
-              <span className="flex items-start justify-between">
-                <span className="text-[0.8rem] font-medium tracking-[0.03em] text-muted uppercase">Print</span>
-                <ArrowTile />
-              </span>
-              <span className="font-display text-lg font-bold">Pick from 10 card designs</span>
-            </Link>
-          )}
+            </span>
+          </Link>
         </div>
       </div>
       <p className="text-xs text-faint">Counts are approximate: they are kept for your own interest, and visitors with blockers may not be counted.</p>
