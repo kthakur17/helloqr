@@ -105,6 +105,11 @@ export default function ConnectionsPage() {
     };
   }, [saved]);
 
+  useEffect(() => {
+    // The tab strip scrolls on a narrow screen, so keep the chosen tab in view.
+    document.querySelector('[role="tablist"] [aria-selected="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [tab]);
+
   const q = search.trim().toLowerCase();
   const savedRows = useMemo(
     () => (saved ?? []).filter((r) => !q || `${live[r.username]?.displayName ?? r.displayName} ${live[r.username]?.headline ?? r.headline} ${r.username} ${r.eventName} ${r.note}`.toLowerCase().includes(q)),

@@ -174,7 +174,7 @@ export function ShowQr() {
           </Link>
         </div>
         {installEvent && !standalone && (
-          <button type="button" onClick={() => void installEvent.prompt()} className="text-sm font-medium underline">
+          <button type="button" onClick={() => void installEvent.prompt()} className="-my-2 py-2 text-sm font-medium underline">
             Add to home screen
           </button>
         )}

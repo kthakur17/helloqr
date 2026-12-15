@@ -109,15 +109,15 @@ export default function LoginPage() {
           </div>
           <p className="mt-4 text-xs text-faint">
             By continuing you agree to the{" "}
-            <Link href="/terms" className="underline hover:text-ink">
+            <Link href="/terms" className="-my-2 inline-block py-2 underline hover:text-ink">
               Terms
             </Link>{" "}
             and{" "}
-            <Link href="/privacy" className="underline hover:text-ink">
+            <Link href="/privacy" className="-my-2 inline-block py-2 underline hover:text-ink">
               Privacy Policy
             </Link>
             .{" "}
-            <Link href="/about" className="underline hover:text-ink">
+            <Link href="/about" className="-my-2 inline-block py-2 underline hover:text-ink">
               Who runs HelloQR?
             </Link>
           </p>
