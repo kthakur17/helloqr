@@ -181,6 +181,14 @@ export default function OverviewPage() {
               </span>
             </span>
           </Link>
+
+          <Link href="/dashboard/qr" className="panel tile-hover group flex items-center justify-between gap-3 px-6 py-4 text-ink">
+            <span>
+              <span className="block text-[0.8rem] font-medium tracking-[0.03em] text-muted uppercase">Print</span>
+              <span className="font-display text-lg font-bold">Pick from 10 card designs</span>
+            </span>
+            <ArrowTile />
+          </Link>
         </div>
       </div>
       <p className="text-xs text-faint">Counts are approximate: they are kept for your own interest, and visitors with blockers may not be counted.</p>
