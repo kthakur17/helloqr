@@ -316,6 +316,32 @@ export default function ConnectionsPage() {
         </p>
       )}
 
+      {tab === "recent" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+          <div>
+            <p>{syncOn ? "Cards you opened, newest first. Kept in your account so your other devices show them too." : "Cards you opened on this device, newest first. Stored only in this browser."}</p>
+            {syncOn !== null && (
+              <button type="button" className="mt-1 font-medium text-ink underline-offset-2 hover:underline" disabled={syncBusy} onClick={() => toggleSync(!syncOn)}>
+                {syncBusy ? "Working…" : syncOn ? "Stop syncing across my devices" : "Sync across my devices"}
+              </button>
+            )}
+          </div>
+          {recentAll.length > 0 && (
+          <button
+            type="button"
+            className="font-medium hover:text-ink"
+            onClick={() => {
+              if (window.confirm("Clear the list of cards opened on this device?")) {
+                dropRecent(recentAll.map((r) => r.username));
+              }
+            }}
+          >
+            Clear list
+          </button>
+          )}
+        </div>
+      )}
+
       {tab === "requests" ? (
         <ContactRequestsPanel onPending={setPending} />
       ) : loading && !error ? (
@@ -341,27 +367,6 @@ export default function ConnectionsPage() {
         </div>
       ) : tab === "recent" ? (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-            <div>
-              <p>{syncOn ? "Cards you opened, newest first. Kept in your account so your other devices show them too." : "Cards you opened on this device, newest first. Stored only in this browser."}</p>
-              {syncOn !== null && (
-                <button type="button" className="mt-1 font-medium text-ink underline-offset-2 hover:underline" disabled={syncBusy} onClick={() => toggleSync(!syncOn)}>
-                  {syncBusy ? "Working…" : syncOn ? "Stop syncing across my devices" : "Sync across my devices"}
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              className="font-medium hover:text-ink"
-              onClick={() => {
-                if (window.confirm("Clear the list of cards opened on this device?")) {
-                  dropRecent(recentAll.map((r) => r.username));
-                }
-              }}
-            >
-              Clear list
-            </button>
-          </div>
           <ul className="grid gap-3 sm:grid-cols-2">
             {recentRows.map((r) => (
               <li key={r.username} className="panel p-4">
